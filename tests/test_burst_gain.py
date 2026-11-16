@@ -20,18 +20,30 @@ void esp_rom_delay_us(uint32_t us) { assert(us == 2); }
 void force_rx_gain(unsigned force, unsigned gain, unsigned unused) { forced=force; selected=gain; }
 static void reply(const char *s) { snprintf(response,sizeof(response),"%s",s); }
 #define REG_READ(address) ((forced << 23)|(mock_maximum << 8))
+static uint32_t written[2];
+static unsigned writes;
+#define REG_WRITE(address, value) (written[writes++ & 1u] = (value))
 #include "HEADER"
 int main(void) {
  gain_apply(); assert(forced==0);
  assert(gain_command("GAIN?")); assert(strstr(response,"GAIN HARDWARE -1"));
  assert(gain_command("GAIN MANUAL 23")); assert(forced==1 && selected==23);
+#if CONFIG_IDF_TARGET_ESP32C5
+ /* C5: after the force pulse the index is rewritten with the force bit held high,
+  * a neighbouring index first so that the final write is a change. */
+ assert(writes==2);
+ assert(written[0]==((22u<<24)|(1u<<23)|(76u<<8)) && written[1]==((23u<<24)|(1u<<23)|(76u<<8)));
+#else
+ assert(writes==0);
+#endif
  assert(gain_command("GAIN?")); assert(strstr(response,"GAIN MANUAL 23"));
  assert(!gain_command("GAIN AUTO")); assert(forced==1 && selected==23);
  assert(!gain_command("GAIN MANUAL 99")); assert(selected==23);
  assert(gain_command("GAIN MANUAL 76")); assert(selected==76);
  assert(!gain_command("GAIN MANUAL 77")); assert(selected==76);
  mock_maximum=71; assert(!gain_command("GAIN MANUAL 72"));
- assert(gain_command("GAIN HARDWARE")); assert(forced==0);
+ writes=0; assert(gain_command("GAIN HARDWARE")); assert(forced==0);
+ assert(writes==0); /* releasing the force rewrites nothing */
  assert(gain_command("GAIN?")); assert(strstr(response,"GAIN HARDWARE -1"));
  return 0;
 }

@@ -57,6 +57,19 @@ static bool gain_applied = true;
 static void gain_write(unsigned manual, unsigned index) {
     force_rx_gain(manual, index, 0);
 }
+/* The force pulse alone now and then leaves the C5 receiver at another, usually higher gain
+ * than the forced index, until the next force (seen on rev v1.0 and v1.2, at 2.4 and 5 GHz,
+ * with or without a retune). Rewriting the index while the force bit stays high makes the
+ * receiver load it. The index is bits 24..31; H2's Bluetooth API triggers its update the
+ * same way (index+1, then index). */
+static void gain_reload(unsigned index) {
+    unsigned other = index ? index - 1u : 1u;
+    uint32_t held = REG_READ(BURST_GAIN_REG) & 0x00ffffffu;
+    REG_WRITE(BURST_GAIN_REG, held | (other << 24));
+    esp_rom_delay_us(2);
+    REG_WRITE(BURST_GAIN_REG, held | (index << 24));
+    esp_rom_delay_us(2);
+}
 #endif
 static void gain_apply(void) {
     bool manual = gain_mode == GAIN_MANUAL;
@@ -83,6 +96,7 @@ static void gain_apply(void) {
     bt_rx_force(1);
 #elif CONFIG_IDF_TARGET_ESP32C5
     rx_gain_force(gain_write, manual, gain_code);
+    if (manual) gain_reload(gain_code);
 #else
     force_rx_gain(manual, gain_code, 0);
 #endif
