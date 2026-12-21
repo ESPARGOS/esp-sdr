@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "burst_dither.h"
 #include "rx_tuning.h"
 
 /* Returns true if the line was one of these commands (answered or rejected). */
@@ -49,6 +50,7 @@ static bool burst_common_command(char *line) {
         /* A series of separate captures, with RF gaps during each transfer. */
         bool ok = true;
         for (unsigned j = 0; j < repeats && ok; j++) {
+            burst_capture_dither();
             ok = capture(n, rate, format);
             vTaskDelay(1);
         }
@@ -56,6 +58,7 @@ static bool burst_common_command(char *line) {
     } else if (((!strncmp(line, "CAP ", 4) && sscanf(line, "CAP %u %u %c", &n, &rate, &extra) == 2) ||
                 (!strncmp(line, "CAP20 ", 6) && sscanf(line, "CAP20 %u %u %c", &n, &rate, &extra) == 2)) &&
                n >= 256 && n <= IQ_WORDS && rate <= BURST_MAX_RATE) {
+        burst_capture_dither();
         capture(n, rate, !strncmp(line, "CAP20 ", 6) ? (iq8 ? 16 : 20) : 0);
     } else
         return false;

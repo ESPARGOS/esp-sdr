@@ -68,6 +68,13 @@ followed by exactly `ceil(samples * bits * 2 / 8)` bytes. Check the CRC32
 
 A capture is a single burst; there are gaps between captures.
 
+Each capture starts after a random delay of up to 1 ms (one RTOS tick).
+Commands are read on the firmware's 1 ms tick, so without this delay every
+burst would start at the same phase of the board's clock, and a signal that
+repeats every whole number of milliseconds would land at the same sample in
+every burst. Do not rely on a fixed delay between the command and the start
+of the capture.
+
 The [S3 continuous stream](iq-stream.md) also sends `(I, -Q)` pairs.
 The separate [S31 streaming firmware](s31-streaming.md#iq-packets) sends
 `(I, Q)` pairs.

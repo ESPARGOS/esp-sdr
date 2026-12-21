@@ -28,6 +28,10 @@ static bool capture(unsigned n, unsigned rate, unsigned format) {
     captures++; last_n = n; last_rate = rate; last_format = format; reply("DATA\n"); return true;
 }
 static void vTaskDelay(int ticks) { (void)ticks; }
+/* Every capture must be preceded by exactly one start dither (issue #27). */
+#define BURST_DITHER_HOST_HOOK
+static unsigned dithers;
+static void burst_capture_dither(void) { dithers++; }
 #include "rx_tuning.h"
 static bool frequency_valid(unsigned mhz) { return mhz >= RX_FREQ_MIN && mhz <= RX_FREQ_MAX; }
 #include "burst_commands.h"
@@ -54,6 +58,7 @@ int main(void) {
     assert(run("RXRUN 256 0 3 16") && captures == before + 3 && !strcmp(response, "END\n"));
     assert(!run("RXRUN 256 0 0 16") && !run("RXRUN 256 0 1001 16") && !run("RXRUN 256 0 2 32"));
     assert(!run("CAPS") && !run("GAIN?") && !run(""));
+    assert(dithers == captures);
 
     /* Random commands built from real words, numbers and junk. */
     static const char *words[] = {"INFO", "CAP", "CAP16", "CAP20", "RXRUN", "FREQ", "SYNC", "RANGE?", "TRANSPORT?", "x"};
@@ -71,6 +76,7 @@ int main(void) {
         }
         run(line);
         assert(last_n >= 256 && last_n <= IQ_WORDS && last_rate <= BURST_MAX_RATE);
+        assert(dithers == captures);
     }
     return 0;
 }

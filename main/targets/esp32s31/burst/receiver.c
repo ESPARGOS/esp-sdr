@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "burst_serial.h"
+#include "burst_dither.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
 #include "spectrum.h"
@@ -323,6 +324,7 @@ static bool capture_rate(unsigned n, unsigned rate, unsigned format) {
         reply("ERR capture_settings\n");
         return false;
     }
+    burst_capture_dither();
     return capture(n, dividers[rate], format);
 }
 
