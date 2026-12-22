@@ -17,6 +17,7 @@
 #include "nvs_flash.h"
 #include "soc/soc.h"
 
+#include "burst_phase.h"
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
@@ -148,6 +149,7 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     for (unsigned j = 0; j < n + 4; j++) IQ_BUFFER[j] = 0xa5a0055au;
     rx_filter_apply();
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
+    burst_phase_begin();
     int64_t start = esp_timer_get_time();
     REG_WRITE(0x60033d64, 0);
     REG_WRITE(0x60033d98, rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) |
@@ -163,6 +165,7 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
 #endif
     REG_WRITE(0x60033d64, ctrl);
     REG_WRITE(0x60033d64, ctrl | (1u << 19));
+    burst_phase_end();
     REG_WRITE(0x60033d64, ctrl);
     while (!(REG_READ(0x60033d64) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x60033d64) & (1u << 18)) != 0;
@@ -228,7 +231,7 @@ static void handle_command(char *line) {
 #if CONFIG_ESP_SDR_UART_ENABLED
               "DUALSERIAL "
 #endif
-              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8\n");
+              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8 CAPPHASE\n");
     } else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
                (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

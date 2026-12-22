@@ -154,6 +154,7 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (probe_adc < 2) phy_adc_rate_set(probe_adc);
 #endif
     bool done = true;
+    burst_phase_begin();
     int64_t start = esp_timer_get_time();
     /* Vendor selector 0 maps to raw source 15 and pulses the software trigger.
      * In particular, do NOT set CTRL bit 17 as in the C61 continuous backend:
@@ -179,6 +180,7 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
 #else
     done = stock_capture(n, divider);
 #endif
+    burst_phase_end(); /* normally already ended at the trigger */
     uint32_t elapsed = (uint32_t)(esp_timer_get_time() - start);
 #if defined(SAMPLE_RATE_PROBE) && CONFIG_IDF_TARGET_ESP32C5
     if (probe_adc < 2) {
@@ -344,7 +346,7 @@ static void handle_command(char *line) {
 #else
             " LPF LPF12"
 #endif
-            " ALPF"
+            " ALPF CAPPHASE"
 #if CONFIG_ESP_SDR_UART_ENABLED
             " DUALSERIAL"
 #endif

@@ -19,6 +19,7 @@
 #include "soc/soc.h"
 
 #include "burst_parse.h"
+#include "burst_phase.h"
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
@@ -173,6 +174,7 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
     if (probe_adc < 4) rom_chip_i2c_writeReg(0x66, 0, 4, (adc_saved & ~12u) | (probe_adc << 2));
 #endif
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
+    burst_phase_begin();
     int64_t start = esp_timer_get_time();
     REG_WRITE(0x60033d5c, 0);
     REG_WRITE(0x60033d90, rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) |
@@ -191,6 +193,7 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
 #endif
     REG_WRITE(0x60033d5c, ctrl);
     REG_WRITE(0x60033d5c, ctrl | (1u << 19));
+    burst_phase_end();
     REG_WRITE(0x60033d5c, ctrl);
     while (!(REG_READ(0x60033d5c) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
@@ -473,7 +476,7 @@ static void handle_command(char *line) {
 #if CONFIG_ESP_SDR_UART_ENABLED
               "DUALSERIAL "
 #endif
-              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8 RING SPEC SPECN SPECCAPS SPECSTAT DCT\n");
+              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8 RING SPEC SPECN SPECCAPS SPECSTAT DCT CAPPHASE\n");
     } else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
                (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

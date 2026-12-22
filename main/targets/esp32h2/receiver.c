@@ -15,6 +15,7 @@
 #include "nvs_flash.h"
 #include "soc/soc.h"
 
+#include "burst_phase.h"
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
@@ -98,6 +99,7 @@ static const char *dump_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     rx_filter_apply();
     /* Prevent task/interrupt interleaving during the bank handoff and
      * bounded snapshot (a few hundred microseconds at the maximum sample count). */
+    burst_phase_prepare();
     taskENTER_CRITICAL(&capture_mux);
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
     uint32_t trigger = REG_READ(0x600a20b4);
@@ -105,6 +107,7 @@ static const char *dump_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     uint32_t lanes = REG_READ(0x600a4c14);
     REG_WRITE(0x600a20b4, trigger & ~1u);
     REG_WRITE(0x600a4c08, dump_mode | (15u << 15));
+    burst_phase_begin();
     int64_t start = esp_timer_get_time();
     REG_WRITE(0x600a4c04, 0);
     REG_WRITE(0x600a4c14, 14u | (15u << 6) | (16u << 12) | (17u << 18));
@@ -115,6 +118,7 @@ static const char *dump_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     uint32_t ctrl = 0x80000000u | (clock << 15) | n;
     REG_WRITE(0x600a4c04, ctrl);
     REG_WRITE(0x600a4c04, ctrl | (1u << 19));
+    burst_phase_end();
     REG_WRITE(0x600a4c04, ctrl);
     while (!(REG_READ(0x600a4c04) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x600a4c04) & (1u << 18)) != 0;
@@ -221,7 +225,7 @@ static void handle_command(char *line) {
 #if CONFIG_ESP_SDR_UART_ENABLED
               "DUALSERIAL "
 #endif
-              "TUNEEXT LPFANA GAIN HWAGC IQ8\n");
+              "TUNEEXT LPFANA GAIN HWAGC IQ8 CAPPHASE\n");
     } else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
                (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

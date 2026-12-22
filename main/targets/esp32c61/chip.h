@@ -1,4 +1,5 @@
 #pragma once
+#include "burst_phase.h"
 #define SRAM_OWNER_REG 0x60095004u
 #define IQ_WORDS       16380u
 #define IQ_BUFFER      ((uint32_t *)0x40830000)
@@ -30,6 +31,7 @@ static bool stock_capture(unsigned n, unsigned divider) {
     REG_WRITE(DUMP_CTRL_REG, n);
     REG_WRITE(DUMP_CTRL_REG, n | (1u << 31));
     REG_WRITE(DUMP_CTRL_REG, n | (1u << 31) | (1u << 19));
+    burst_phase_end();
     REG_WRITE(DUMP_CTRL_REG, n | (1u << 31));
     const int64_t deadline = esp_timer_get_time() + 20000;
     bool done;

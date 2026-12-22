@@ -1,4 +1,5 @@
 #pragma once
+#include "burst_phase.h"
 #include "rx_tuning.h"
 #include "rx_lo.h"
 #define SRAM_OWNER_REG 0x60095004u
@@ -51,6 +52,7 @@ static bool stock_capture(unsigned n, unsigned rate) {
     REG_WRITE(0x600a9004, n | (1u << 18));
     REG_WRITE(0x600a9004, n | (1u << 31));
     REG_WRITE(0x600a9004, n | (1u << 31) | (1u << 19));
+    burst_phase_end();
     REG_WRITE(0x600a9004, n | (1u << 31));
     const int64_t deadline = esp_timer_get_time() + 20000;
     bool done;

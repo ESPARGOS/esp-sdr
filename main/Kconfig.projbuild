@@ -54,14 +54,4 @@ menu "ESP-SDR transport"
         default 12 if IDF_TARGET_ESP32C5
         default 44
 
-    config ESP_SDR_CAPTURE_DITHER
-        bool "Randomize burst capture start within one RTOS tick"
-        default y
-        help
-            Commands are picked up on the FreeRTOS tick, so without this every
-            burst starts at the same phase of the board's 1 ms tick, and a
-            signal with a whole-millisecond period lands at the same sample in
-            every burst. Waiting a random 0 to one tick before each CAP and
-            RXRUN capture spreads the start phase evenly over the tick.
-
 endmenu
