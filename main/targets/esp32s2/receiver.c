@@ -17,6 +17,7 @@
 #include "nvs_flash.h"
 #include "soc/soc.h"
 
+#include "burst_phase.h"
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
@@ -138,6 +139,22 @@ static void prepare_rx(void) {
     rx_ready = true;
 }
 #include "burst_capture.h"
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t lanes, uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    int64_t start = esp_timer_get_time();
+    REG_WRITE(0x60033d64, 0);
+    REG_WRITE(0x60033d98, lanes);
+    REG_WRITE(SRAM_OWNER_REG, owner);
+    REG_WRITE(0x60033d64, ctrl);
+    REG_WRITE(0x60033d64, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x60033d64, ctrl);
+    return start;
+}
+
 static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (divider != 0 && divider != 1 && divider != 6) {
         reply("ERR rate\n");
@@ -148,11 +165,6 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     for (unsigned j = 0; j < n + 4; j++) IQ_BUFFER[j] = 0xa5a0055au;
     rx_filter_apply();
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
-    int64_t start = esp_timer_get_time();
-    REG_WRITE(0x60033d64, 0);
-    REG_WRITE(0x60033d98, rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) |
-                              (rx_agc << 24));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~15u) | 7u);
     /* Timing slopes measured on S2: ~12.5/25/62.5 ns per sample.
      * Absolute RF/sample-rate calibration remains outstanding. */
     uint32_t rate_bits = divider == 1 ? (1u << 15) : divider == 6 ? (1u << 16) : 0;
@@ -161,9 +173,9 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
 #ifdef S2_RF_PROBE
     ctrl |= rx_clock << 15;
 #endif
-    REG_WRITE(0x60033d64, ctrl);
-    REG_WRITE(0x60033d64, ctrl | (1u << 19));
-    REG_WRITE(0x60033d64, ctrl);
+    uint32_t lanes =
+        rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) | (rx_agc << 24);
+    int64_t start = dump_trigger(lanes, (owner & ~15u) | 7u, ctrl);
     while (!(REG_READ(0x60033d64) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x60033d64) & (1u << 18)) != 0;
     uint32_t elapsed = esp_timer_get_time() - start;
@@ -228,7 +240,7 @@ static void handle_command(char *line) {
 #if CONFIG_ESP_SDR_UART_ENABLED
               "DUALSERIAL "
 #endif
-              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8\n");
+              "TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8 CAPPHASE\n");
     } else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
                (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

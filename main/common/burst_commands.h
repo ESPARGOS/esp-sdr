@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "burst_phase.h"
 #include "rx_tuning.h"
 
 /* Returns true if the line was one of these commands (answered or rejected). */
@@ -21,7 +22,10 @@ static bool burst_common_command(char *line) {
         memcpy(line, "CAP20", 5);
         iq8 = true;
     }
-    if (!strcmp(line, "TRANSPORT?")) {
+    char phase_answer[40];
+    if (burst_phase_command(line, phase_answer, sizeof(phase_answer))) {
+        reply(phase_answer);
+    } else if (!strcmp(line, "TRANSPORT?")) {
         char answer[64];
         snprintf(answer, sizeof(answer), "TRANSPORT %s %u\n",
                  burst_serial_port() == BURST_SERIAL_UART ? "UART" : "USB", burst_serial_baud());
@@ -49,14 +53,18 @@ static bool burst_common_command(char *line) {
         /* A series of separate captures, with RF gaps during each transfer. */
         bool ok = true;
         for (unsigned j = 0; j < repeats && ok; j++) {
+            burst_phase_arm();
             ok = capture(n, rate, format);
+            burst_phase_disarm();
             vTaskDelay(1);
         }
         if (ok) reply("END\n");
     } else if (((!strncmp(line, "CAP ", 4) && sscanf(line, "CAP %u %u %c", &n, &rate, &extra) == 2) ||
                 (!strncmp(line, "CAP20 ", 6) && sscanf(line, "CAP20 %u %u %c", &n, &rate, &extra) == 2)) &&
                n >= 256 && n <= IQ_WORDS && rate <= BURST_MAX_RATE) {
+        burst_phase_arm();
         capture(n, rate, !strncmp(line, "CAP20 ", 6) ? (iq8 ? 16 : 20) : 0);
+        burst_phase_disarm();
     } else
         return false;
     return true;

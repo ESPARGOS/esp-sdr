@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 #include "soc/soc.h"
 
+#include "burst_phase.h"
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
@@ -100,6 +101,23 @@ static void prepare_rx(void) {
 
 #include "burst_capture.h"
 static portMUX_TYPE capture_mux = portMUX_INITIALIZER_UNLOCKED;
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static uint32_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    uint32_t start = esp_cpu_get_cycle_count();
+    REG_WRITE(0x6004bc04, 0);
+    REG_WRITE(0x6004bc14, (1u << 6) | (2u << 12) | (3u << 18));
+    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u);
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    REG_WRITE(0x6004bc04, ctrl);
+    REG_WRITE(0x6004bc04, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x6004bc04, ctrl);
+    return start;
+}
+
 static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (divider != 0 && divider != 1 && divider != 6) {
         reply("ERR rate\n");
@@ -111,6 +129,7 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     rx_filter_apply();
     /* Prevent task/interrupt interleaving during the bank handoff and
      * bounded snapshot (at most about 512 us at 16 MS/s). */
+    burst_phase_prepare();
     taskENTER_CRITICAL(&capture_mux);
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
     uint32_t clock = REG_READ(0x60026014);
@@ -121,16 +140,9 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     REG_WRITE(0x600460b4, trigger & ~1u);
     REG_WRITE(0x6004bc08, dump_mode | (15u << 15));
     unsigned ticks_per_us = esp_rom_get_cpu_ticks_per_us();
-    uint32_t start = esp_cpu_get_cycle_count();
-    REG_WRITE(0x6004bc04, 0);
-    REG_WRITE(0x6004bc14, (1u << 6) | (2u << 12) | (3u << 18));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u);
-    __asm__ volatile("fence rw,rw" ::: "memory");
     unsigned dump_clock = divider == 6 ? 2 : divider;
     uint32_t ctrl = 0x80000000u | (dump_clock << 15) | n;
-    REG_WRITE(0x6004bc04, ctrl);
-    REG_WRITE(0x6004bc04, ctrl | (1u << 19));
-    REG_WRITE(0x6004bc04, ctrl);
+    uint32_t start = dump_trigger(owner, ctrl);
     while (!(REG_READ(0x6004bc04) & (1u << 18)) &&
            (uint32_t)(esp_cpu_get_cycle_count() - start) < 20000u * ticks_per_us) {}
     bool done = (REG_READ(0x6004bc04) & (1u << 18)) != 0;
@@ -189,7 +201,7 @@ static void handle_command(char *line) {
     char extra;
     if (!strcmp(line, "CAPS")) {
         reply("CAPS VERSION GPIO SPEC SPECN SPECCAPS SPECSTAT DCT UARTBAUD RXLIMITS SERIALLEASE "
-              "TUNEEXT LPFANA RX40 RX16 GAIN HWAGC IQ8\n");
+              "TUNEEXT LPFANA RX40 RX16 GAIN HWAGC IQ8 CAPPHASE\n");
     } else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
                (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

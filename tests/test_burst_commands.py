@@ -24,7 +24,10 @@ static bool rx_ready;
 static char response[128];
 static void reply(const char *s) { snprintf(response, sizeof(response), "%s", s); }
 static void prepare_rx(void) { rx_ready = true; prepared++; }
+static bool armed_in_capture;
+#include "burst_phase.h"
 static bool capture(unsigned n, unsigned rate, unsigned format) {
+    armed_in_capture = burst_phase.armed;
     captures++; last_n = n; last_rate = rate; last_format = format; reply("DATA\n"); return true;
 }
 static void vTaskDelay(int ticks) { (void)ticks; }
@@ -55,10 +58,30 @@ int main(void) {
     assert(!run("RXRUN 256 0 0 16") && !run("RXRUN 256 0 1001 16") && !run("RXRUN 256 0 2 32"));
     assert(!run("CAPS") && !run("GAIN?") && !run(""));
 
+    /* CAPPHASE (issue #27): parsing, state, and arming of exactly one capture. */
+    assert(run("CAPPHASE?") && !strcmp(response, "CAPPHASE OFF\n"));
+    assert(run("CAP 256 0") && !armed_in_capture && !burst_phase.armed);
+    assert(run("CAPPHASE RANDOM") && !strcmp(response, "OK\n"));
+    assert(run("CAPPHASE?") && !strcmp(response, "CAPPHASE RANDOM\n"));
+    assert(run("CAP20 256 0") && armed_in_capture && !burst_phase.armed);
+    assert(run("CAPPHASE FIXED 0") && !strcmp(response, "OK\n"));
+    assert(run("CAPPHASE FIXED 999") && run("CAPPHASE?") && !strcmp(response, "CAPPHASE FIXED 999\n"));
+    before = captures;
+    assert(run("RXRUN 256 0 2 20") && captures == before + 2 && armed_in_capture && !burst_phase.armed);
+    static const char *bad[] = {"CAPPHASE", "CAPPHASE FIXED", "CAPPHASE FIXED 1000", "CAPPHASE FIXED -1",
+                                "CAPPHASE FIXED +5", "CAPPHASE FIXED  5", "CAPPHASE FIXED 5 x", "CAPPHASE fixed 5",
+                                "CAPPHASE RANDOM 1", "CAPPHASE OFF ", "CAPPHASE ?", "CAPPHASE FIXED 4294967296"};
+    for (unsigned j = 0; j < sizeof(bad) / sizeof(bad[0]); j++)
+        assert(run(bad[j]) && !strcmp(response, "ERR capphase_args\n"));
+    assert(run("CAPPHASE?") && !strcmp(response, "CAPPHASE FIXED 999\n"));
+    assert(!run("CAPPHASEX") && !run("CAPPHASE_OFF"));
+    assert(run("CAPPHASE OFF") && run("CAPPHASE?") && !strcmp(response, "CAPPHASE OFF\n"));
+
     /* Random commands built from real words, numbers and junk. */
-    static const char *words[] = {"INFO", "CAP", "CAP16", "CAP20", "RXRUN", "FREQ", "SYNC", "RANGE?", "TRANSPORT?", "x"};
+    static const char *words[] = {"INFO", "CAP", "CAP16", "CAP20", "RXRUN", "FREQ", "SYNC", "RANGE?", "TRANSPORT?", "CAPPHASE"};
     static const char *args[] = {"0", "6", "7", "255", "256", "16380", "16381", "4294967295", "4294967296",
-                                 "-1", "99999999999999999999", "2442", "junk", " ", ""};
+                                 "-1", "99999999999999999999", "2442", "junk", " ", "",
+                                 "FIXED", "RANDOM", "OFF", "999", "1000", "?"};
     unsigned seed = 1;
     for (unsigned i = 0; i < 100000; i++) {
         char line[160];
@@ -67,10 +90,11 @@ int main(void) {
         len += snprintf(line, sizeof(line), "%s", words[(seed >> 8) % 10]);
         for (unsigned a = 0, count = (seed >> 20) % 6; a < count && len < 120; a++) {
             seed = seed * 1103515245u + 12345u;
-            len += snprintf(line + len, sizeof(line) - len, " %s", args[(seed >> 8) % 15]);
+            len += snprintf(line + len, sizeof(line) - len, " %s", args[(seed >> 8) % (sizeof(args) / sizeof(args[0]))]);
         }
         run(line);
         assert(last_n >= 256 && last_n <= IQ_WORDS && last_rate <= BURST_MAX_RATE);
+        assert(!burst_phase.armed);
     }
     return 0;
 }
