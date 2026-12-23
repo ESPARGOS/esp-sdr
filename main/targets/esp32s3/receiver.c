@@ -155,6 +155,22 @@ static unsigned probe_source, probe_clock, probe_adc = 4;
 extern void rom_dac_rate_set(unsigned);
 static bool probe_capture;
 #endif
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t lanes, uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    int64_t start = esp_timer_get_time();
+    REG_WRITE(0x60033d5c, 0);
+    REG_WRITE(0x60033d90, lanes);
+    REG_WRITE(SRAM_OWNER_REG, owner);
+    REG_WRITE(0x60033d5c, ctrl);
+    REG_WRITE(0x60033d5c, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x60033d5c, ctrl);
+    return start;
+}
+
 static bool capture(unsigned n, unsigned divider, unsigned format) {
     if (divider != 0 && divider != 1 && divider != 6) {
         reply("ERR rate\n");
@@ -174,12 +190,6 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
     if (probe_adc < 4) rom_chip_i2c_writeReg(0x66, 0, 4, (adc_saved & ~12u) | (probe_adc << 2));
 #endif
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
-    burst_phase_begin();
-    int64_t start = esp_timer_get_time();
-    REG_WRITE(0x60033d5c, 0);
-    REG_WRITE(0x60033d90, rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) |
-                              (rx_agc << 24));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~15u) | 4u);
     /* Native dump clocks verified with B210: bit15 halves 80 to 40 MS/s;
      * bit16 selects the 16 MS/s hardware path. No software resampling. */
     uint32_t rate_bits = divider == 1 ? (1u << 15) : divider == 6 ? (1u << 16) : 0;
@@ -191,10 +201,9 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
 #ifdef SAMPLE_RATE_PROBE
     if (probe_capture) ctrl = (ctrl & ~0x7ff38000u) | (probe_source << 20) | (probe_clock << 15);
 #endif
-    REG_WRITE(0x60033d5c, ctrl);
-    REG_WRITE(0x60033d5c, ctrl | (1u << 19));
-    burst_phase_end();
-    REG_WRITE(0x60033d5c, ctrl);
+    uint32_t lanes =
+        rx_pack | ((rx_pack + 1) << 6) | ((rx_pack + 2) << 12) | ((rx_pack + 3) << 18) | (rx_agc << 24);
+    int64_t start = dump_trigger(lanes, (owner & ~15u) | 4u, ctrl);
     while (!(REG_READ(0x60033d5c) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
     uint32_t elapsed = esp_timer_get_time() - start;

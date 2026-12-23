@@ -97,6 +97,18 @@ static void prepare_rx(void) {
 
 /* Clock selectors: 0=16 MS/s, 1=80 MS/s, 2=40 MS/s. Hardware sampling,
  * not software decimation. Rates inferred from capture-duration slopes. */
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(void) {
+    burst_phase_begin();
+    int64_t start = esp_timer_get_time();
+    REG_SET_BIT(DUMP_CTRL, BIT(19));
+    REG_CLR_BIT(DUMP_CTRL, BIT(19));
+    burst_phase_end();
+    return start;
+}
+
 static bool acquire_iq(unsigned n, unsigned source, unsigned clock, unsigned *capture_us) {
     if (n < 256 || n > MAX_SAMPLES || source > 3 || clock > 2) {
         reply("ERR args\n");
@@ -118,11 +130,7 @@ static bool acquire_iq(unsigned n, unsigned source, unsigned clock, unsigned *ca
     REG_WRITE(DUMP_BYTES, 0x03020100); /* Four distinct bytes, as in mac_init. */
     uint32_t ctrl = n | (source << 20) | ((clock == 0) << 16) | ((clock == 2) << 15);
     REG_WRITE(DUMP_CTRL, ctrl | BIT(31));
-    burst_phase_begin();
-    int64_t start = esp_timer_get_time();
-    REG_SET_BIT(DUMP_CTRL, BIT(19));
-    REG_CLR_BIT(DUMP_CTRL, BIT(19));
-    burst_phase_end();
+    int64_t start = dump_trigger();
     while (!(REG_READ(DUMP_CTRL) & BIT(18)) && esp_timer_get_time() - start < 20000) {}
     uint32_t result = REG_READ(DUMP_CTRL), status = REG_READ(DUMP_STATUS);
     unsigned elapsed = esp_timer_get_time() - start;

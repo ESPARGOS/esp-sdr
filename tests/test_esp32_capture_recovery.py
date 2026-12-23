@@ -10,7 +10,7 @@ class ESP32CaptureRecovery(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'Host C compiler unavailable')
     def test_capture_and_spectrum_recover_before_start(self):
         source = (Path(__file__).resolve().parents[1] / 'main/targets/esp32/receiver.c').read_text()
-        code = source[source.index('static bool acquire_iq('):source.index('#include "ring_probe.h"')]
+        code = source[source.index('static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger('):source.index('#include "ring_probe.h"')]
         stub = r'''
 #include <assert.h>
 #include <stdbool.h>

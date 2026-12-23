@@ -30,7 +30,7 @@ static void c6_set_chan(unsigned mhz, unsigned mode) {
 static bool frequency_valid(unsigned f) {
     return rx_frequency_valid(f);
 }
-static bool stock_capture(unsigned n, unsigned rate) {
+static inline __attribute__((always_inline)) bool stock_capture(unsigned n, unsigned rate) {
     /* CTRL bits 15-16 divide the 80 MS/s dump clock by 1, 2, 3 or 5. Rate
      * codes 0, 1 and 6 select 80, 40 and 16 MS/s; 80/3 MS/s has no code.
      * Bit 17 stops the capture from finishing. */

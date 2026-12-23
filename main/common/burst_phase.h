@@ -14,7 +14,9 @@
  *
  * Each backend calls burst_phase_begin() immediately before the fixed
  * register sequence that triggers the capture, and burst_phase_end() right
- * after the trigger write. begin() waits with interrupts enabled until
+ * after the trigger write, both inside one small IRAM_ATTR function: after a
+ * retune or other commands, code in flash is often not cached, and loading
+ * it between the wait and the trigger would make the capture late. begin() waits with interrupts enabled until
  * shortly before the target, then enters a critical section and spins to
  * the exact microsecond, so neither task scheduling nor interrupts can shift
  * the start. Backends that already hold a critical section around the
@@ -106,7 +108,13 @@ static inline void burst_phase_disarm(void) {
 static portMUX_TYPE burst_phase_mux = portMUX_INITIALIZER_UNLOCKED;
 #define BURST_PHASE_LOCK() taskENTER_CRITICAL(&burst_phase_mux)
 #define BURST_PHASE_UNLOCK() taskEXIT_CRITICAL(&burst_phase_mux)
-#elif defined(BURST_PHASE_NOW)
+#else
+#ifndef IRAM_ATTR
+#define IRAM_ATTR /* host builds */
+#endif
+#endif
+
+#if !defined(ESP_PLATFORM) && defined(BURST_PHASE_NOW)
 #ifndef BURST_PHASE_LOCK
 #define BURST_PHASE_LOCK() ((void)0)
 #define BURST_PHASE_UNLOCK() ((void)0)

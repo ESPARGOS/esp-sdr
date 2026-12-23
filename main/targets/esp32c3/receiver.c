@@ -100,6 +100,23 @@ static void prepare_rx(void) {
 
 #include "burst_capture.h"
 static portMUX_TYPE capture_mux = portMUX_INITIALIZER_UNLOCKED;
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    int64_t start = esp_timer_get_time();
+    REG_WRITE(0x60033d5c, 0);
+    REG_WRITE(0x60033d90, (1u << 6) | (2u << 12) | (3u << 18));
+    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u | 8u);
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    REG_WRITE(0x60033d5c, ctrl);
+    REG_WRITE(0x60033d5c, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x60033d5c, ctrl);
+    return start;
+}
+
 static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (divider != 0 && divider != 1 && divider != 6) {
         reply("ERR rate\n");
@@ -116,18 +133,9 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     burst_phase_prepare();
     taskENTER_CRITICAL(&capture_mux);
     uint32_t owner = REG_READ(SRAM_OWNER_REG);
-    burst_phase_begin();
-    int64_t start = esp_timer_get_time();
-    REG_WRITE(0x60033d5c, 0);
-    REG_WRITE(0x60033d90, (1u << 6) | (2u << 12) | (3u << 18));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u | 8u);
-    __asm__ volatile("fence rw,rw" ::: "memory");
     /* Like the S3: bit 15 halves the 80 MS/s dump clock, bit 16 divides it by five. */
     uint32_t ctrl = 0x80000000u | n | (divider == 1 ? 1u << 15 : divider == 6 ? 1u << 16 : 0);
-    REG_WRITE(0x60033d5c, ctrl);
-    REG_WRITE(0x60033d5c, ctrl | (1u << 19));
-    burst_phase_end();
-    REG_WRITE(0x60033d5c, ctrl);
+    int64_t start = dump_trigger(owner, ctrl);
     while (!(REG_READ(0x60033d5c) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
     uint32_t elapsed = esp_timer_get_time() - start;

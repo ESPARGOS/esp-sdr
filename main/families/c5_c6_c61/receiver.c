@@ -134,6 +134,18 @@ extern unsigned phy_chip_i2c_readReg(unsigned, unsigned, unsigned);
 extern void phy_i2c_writeReg(unsigned, unsigned, unsigned, unsigned);
 static bool probe_capture;
 #endif
+/* The CAPPHASE wait and the trigger run from IRAM (stock_capture() is inlined
+ * here): after a retune or other commands this code is not in the flash
+ * cache, and loading it would delay the trigger by several microseconds. */
+static bool IRAM_ATTR __attribute__((noinline)) stock_capture_aligned(unsigned n, unsigned divider,
+                                                                      int64_t *start) {
+    burst_phase_begin();
+    *start = esp_timer_get_time();
+    bool done = stock_capture(n, divider);
+    burst_phase_end(); /* normally already ended at the trigger */
+    return done;
+}
+
 static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
 #if CONFIG_IDF_TARGET_ESP32C6
     if (divider != 0 && divider != 1 && divider != 6) {
@@ -154,13 +166,22 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (probe_adc < 2) phy_adc_rate_set(probe_adc);
 #endif
     bool done = true;
-    burst_phase_begin();
-    int64_t start = esp_timer_get_time();
+    int64_t start;
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (burst_phase.armed) {
+        /* Run adctrig() once so that it is in the flash cache: after a
+         * restart, a retune or a gain change it is not, and the aligned
+         * capture would start late. */
+        stock_capture(256, divider);
+        for (unsigned j = 0; j < 256; j++) IQ_BUFFER[j] = 0xa5a0055au;
+    }
+#endif
     /* Vendor selector 0 maps to raw source 15 and pulses the software trigger.
      * In particular, do NOT set CTRL bit 17 as in the C61 continuous backend:
      * on this C5 it produced only a short, incomplete snapshot. */
 #if defined(SAMPLE_RATE_PROBE) && CONFIG_IDF_TARGET_ESP32C5
     if (probe_capture && probe_source > 0) {
+        start = esp_timer_get_time();
         /* Seed stock packing/clock setup, then bounded raw-source capture. */
         adctrig(255, 0, 0, probe_clock * 2u, 0, 0, 0, 0, 0);
         for (unsigned j = 0; j < n; j++) IQ_BUFFER[j] = 0xa5a0055au;
@@ -176,11 +197,10 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
         REG_WRITE(0x600a9004, 0);
         REG_WRITE(0x600a9008, mode);
     } else
-        done = stock_capture(n, probe_capture ? probe_clock : divider);
+        done = stock_capture_aligned(n, probe_capture ? probe_clock : divider, &start);
 #else
-    done = stock_capture(n, divider);
+    done = stock_capture_aligned(n, divider, &start);
 #endif
-    burst_phase_end(); /* normally already ended at the trigger */
     uint32_t elapsed = (uint32_t)(esp_timer_get_time() - start);
 #if defined(SAMPLE_RATE_PROBE) && CONFIG_IDF_TARGET_ESP32C5
     if (probe_adc < 2) {

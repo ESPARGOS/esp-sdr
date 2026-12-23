@@ -101,6 +101,23 @@ static void prepare_rx(void) {
 
 #include "burst_capture.h"
 static portMUX_TYPE capture_mux = portMUX_INITIALIZER_UNLOCKED;
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static uint32_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    uint32_t start = esp_cpu_get_cycle_count();
+    REG_WRITE(0x6004bc04, 0);
+    REG_WRITE(0x6004bc14, (1u << 6) | (2u << 12) | (3u << 18));
+    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u);
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    REG_WRITE(0x6004bc04, ctrl);
+    REG_WRITE(0x6004bc04, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x6004bc04, ctrl);
+    return start;
+}
+
 static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     if (divider != 0 && divider != 1 && divider != 6) {
         reply("ERR rate\n");
@@ -123,18 +140,9 @@ static bool acquire_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     REG_WRITE(0x600460b4, trigger & ~1u);
     REG_WRITE(0x6004bc08, dump_mode | (15u << 15));
     unsigned ticks_per_us = esp_rom_get_cpu_ticks_per_us();
-    burst_phase_begin();
-    uint32_t start = esp_cpu_get_cycle_count();
-    REG_WRITE(0x6004bc04, 0);
-    REG_WRITE(0x6004bc14, (1u << 6) | (2u << 12) | (3u << 18));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~7u) | 2u);
-    __asm__ volatile("fence rw,rw" ::: "memory");
     unsigned dump_clock = divider == 6 ? 2 : divider;
     uint32_t ctrl = 0x80000000u | (dump_clock << 15) | n;
-    REG_WRITE(0x6004bc04, ctrl);
-    REG_WRITE(0x6004bc04, ctrl | (1u << 19));
-    burst_phase_end();
-    REG_WRITE(0x6004bc04, ctrl);
+    uint32_t start = dump_trigger(owner, ctrl);
     while (!(REG_READ(0x6004bc04) & (1u << 18)) &&
            (uint32_t)(esp_cpu_get_cycle_count() - start) < 20000u * ticks_per_us) {}
     bool done = (REG_READ(0x6004bc04) & (1u << 18)) != 0;

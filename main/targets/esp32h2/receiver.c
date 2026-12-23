@@ -94,6 +94,23 @@ static void rx_filter_restore(void) {
 #include "burst_capture.h"
 static portMUX_TYPE capture_mux = portMUX_INITIALIZER_UNLOCKED;
 /* Run one snapshot into IQ_BUFFER. Returns NULL on success, else the error reply. */
+/* The CAPPHASE wait and the trigger run from IRAM: after a retune or other
+ * commands this code is not in the flash cache, and loading it would delay
+ * the trigger by several microseconds. */
+static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t owner, uint32_t ctrl) {
+    burst_phase_begin();
+    int64_t start = esp_timer_get_time();
+    REG_WRITE(0x600a4c04, 0);
+    REG_WRITE(0x600a4c14, 14u | (15u << 6) | (16u << 12) | (17u << 18));
+    REG_WRITE(SRAM_OWNER_REG, (owner & ~(31u << 10)) | (1u << 12));
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    REG_WRITE(0x600a4c04, ctrl);
+    REG_WRITE(0x600a4c04, ctrl | (1u << 19));
+    burst_phase_end();
+    REG_WRITE(0x600a4c04, ctrl);
+    return start;
+}
+
 static const char *dump_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     for (unsigned j = 0; j < n; j++) IQ_BUFFER[j] = 0xa5a0055au;
     rx_filter_apply();
@@ -107,19 +124,10 @@ static const char *dump_iq(unsigned n, unsigned divider, unsigned *capture_us) {
     uint32_t lanes = REG_READ(0x600a4c14);
     REG_WRITE(0x600a20b4, trigger & ~1u);
     REG_WRITE(0x600a4c08, dump_mode | (15u << 15));
-    burst_phase_begin();
-    int64_t start = esp_timer_get_time();
-    REG_WRITE(0x600a4c04, 0);
-    REG_WRITE(0x600a4c14, 14u | (15u << 6) | (16u << 12) | (17u << 18));
-    REG_WRITE(SRAM_OWNER_REG, (owner & ~(31u << 10)) | (1u << 12));
-    __asm__ volatile("fence rw,rw" ::: "memory");
     /* H2 dump-clock selectors 0/1/2/3 sample every 1/2/3/5 ADC clocks. */
     unsigned clock = divider == 7 ? 0u : divider == 6 ? 1u : divider == 8 ? 2u : 3u;
     uint32_t ctrl = 0x80000000u | (clock << 15) | n;
-    REG_WRITE(0x600a4c04, ctrl);
-    REG_WRITE(0x600a4c04, ctrl | (1u << 19));
-    burst_phase_end();
-    REG_WRITE(0x600a4c04, ctrl);
+    int64_t start = dump_trigger(owner, ctrl);
     while (!(REG_READ(0x600a4c04) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = (REG_READ(0x600a4c04) & (1u << 18)) != 0;
     uint32_t elapsed = esp_timer_get_time() - start;
