@@ -4,6 +4,8 @@ The `esp32-cyd` firmware profile runs the original ESP32 receiver as a
 standalone instrument on the common 2.8-inch CYD board with an ILI9341 panel.
 Other ESP32 profiles keep their existing host-controlled behavior.
 
+![CYD](/docs/CYD.jpg)  
+
 ## Build and use
 
 Build the profile using the same pinned ESP-IDF environment as the `esp32`
@@ -22,19 +24,31 @@ is limited to the original ESP32 target.
 
 On first boot, touch the three crosses to calibrate the resistive panel; the
 calibration is saved in NVS. The receiver then starts sampling and drawing a
-local spectrum automatically, targeting up to 10 display updates per second.
-Plot pixels are sent in six-row SPI batches to reduce transaction overhead.
-Tap the left or right side of the home screen to tune down or up by the
-selected step. Tap **Settings** to choose a tuning step (1, 5, 10, 25, or
-50 MHz), switch between automatic and manual gain, and adjust manual gain.
-The spectrum is a relative-level view and does not imply calibrated gain or
-dBm. The CYD build does not start the host serial command/stream protocol.
+local spectrum and waterfall automatically, targeting up to 10 display
+updates per second. The enlarged spectrum and waterfall use most of the
+screen, with frequency ticks along the horizontal axis and no plot captions
+or vertical-axis label. Plot pixels are sent in six-row SPI batches and each
+FFT adds one waterfall row. The default sample rate is 40 MS/s; the analyzer
+can select 256-2048 FFT bins, 16/40/80 MS/s sampling, 1/5/10/25/50 MHz tuning
+steps, waterfall on/off, 20-50 dB display
+range, and automatic or manual gain. Settings and touch calibration persist
+in NVS.
+
+Tap the bottom left/right controls to tune by the selected step; **Settings**
+opens the configuration screen. Within settings, tap the left/right half of a
+row to decrement/increment. **Reset defaults** restores the 2412 MHz starting
+frequency and basic analyzer settings after confirmation; it does not erase
+touch calibration. The waterfall wraps after filling its display height. The
+spectrum is a relative-level view and does not imply calibrated gain or dBm.
+The CYD build does not start the host serial command/stream protocol.
 
 ## Integration plan
 
-1. **Standalone controls (implemented):** local capture/FFT, touch tuning,
-   tuning-step selection, gain mode, and a compact spectrum view.
-2. **Full spectrum-analyzer UI (todo):** add persistent sweep/hold behavior,
-   calibrated frequency and level scales, markers, and analyzer settings.
-   Measure CPU, memory, and capture impact on the actual CYD hardware before
-   enabling additional processing or UI features by default.
+1. **Standalone analyzer (implemented):** local capture/FFT, touch tuning,
+   configurable FFT/rate/gain/range, persistent settings, and live spectrum
+   plus waterfall.
+2. **Analyzer refinements (todo):** touchable frequency markers, calibrated
+   level scales, and configurable waterfall palette/time span. Measure CPU,
+   memory, and capture impact on the actual CYD hardware before enabling
+   additional processing by default.
+> Done  

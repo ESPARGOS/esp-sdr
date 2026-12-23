@@ -20,23 +20,34 @@
 #define TOUCH_MISO_PIN 39
 #define TOUCH_CS_PIN   33
 #define TOUCH_IRQ_PIN  36
-#define PLOT_X         12
-#define PLOT_Y         104
-#define PLOT_WIDTH     296
-#define PLOT_HEIGHT    116
+#define PLOT_X         8
+#define PLOT_Y         38
+#define PLOT_WIDTH     304
+#define PLOT_HEIGHT    88
+#define WATERFALL_Y    130
+#define WATERFALL_HEIGHT 68
+#define FREQUENCY_AXIS_Y 202
 
 #define COLOR_BLACK  0x0000
 #define COLOR_WHITE  0xffff
 #define COLOR_CYAN   0x07ff
 #define COLOR_GREEN  0x07e0
 #define COLOR_GRID   0x4208
+#define COLOR_BG     0x0841
+#define COLOR_PANEL  0x10a2
+#define COLOR_MUTED  0x7bef
+#define COLOR_YELLOW 0xffe0
 
 static spi_device_handle_t display;
 static DMA_ATTR uint8_t row[DISPLAY_WIDTH * 2];
 static DMA_ATTR uint8_t plot_transfer[PLOT_WIDTH * PLOT_ROWS * 2] __attribute__((aligned(4)));
 static bool settings_open;
+static bool reset_confirmation;
 static bool touch_down;
 static bool capture_error_shown;
+static unsigned waterfall_row;
+static unsigned current_frequency_mhz;
+static unsigned current_rate_mhz;
 static float touch_cal[6];
 static bool touch_calibrated;
 
@@ -164,7 +175,7 @@ static const uint8_t *glyph(char c) {
     return font[index - 32];
 }
 
-static void draw_text(unsigned x, unsigned y, const char *text, uint16_t color) {
+static void draw_text_background(unsigned x, unsigned y, const char *text, uint16_t color, uint16_t background) {
     size_t length = strlen(text);
     unsigned width = length * 6;
     if (!length || x >= DISPLAY_WIDTH || width > DISPLAY_WIDTH - x || y + 7 > DISPLAY_HEIGHT) return;
@@ -173,7 +184,7 @@ static void draw_text(unsigned x, unsigned y, const char *text, uint16_t color) 
             const uint8_t *bits = glyph(text[cx]);
             for (unsigned gx = 0; gx < 6; gx++) {
                 bool lit = gx < 5 && (bits[gx] & (1u << gy));
-                uint16_t pixel = lit ? color : COLOR_BLACK;
+                uint16_t pixel = lit ? color : background;
                 unsigned at = ((unsigned)cx * 6 + gx) * 2;
                 row[at] = pixel >> 8;
                 row[at + 1] = pixel;
@@ -183,47 +194,131 @@ static void draw_text(unsigned x, unsigned y, const char *text, uint16_t color) 
         data(row, width * 2);
         deselect_display();
     }
-    if (width < DISPLAY_WIDTH - x) fill_rect(x + width, y, DISPLAY_WIDTH - x - width, 7, COLOR_BLACK);
+}
+
+static void draw_text(unsigned x, unsigned y, const char *text, uint16_t color) {
+    draw_text_background(x, y, text, color, COLOR_BLACK);
+}
+
+static void draw_button(unsigned x, unsigned y, unsigned width, unsigned height, const char *label, uint16_t color) {
+    fill_rect(x, y, width, height, COLOR_PANEL);
+    fill_rect(x, y, width, 1, color);
+    fill_rect(x, y + height - 1, width, 1, color);
+    fill_rect(x, y, 1, height, color);
+    fill_rect(x + width - 1, y, 1, height, color);
+    unsigned text_width = strlen(label) * 6;
+    draw_text_background(x + (width > text_width ? (width - text_width) / 2 : 1),
+                         y + (height - 7) / 2, label, color, COLOR_PANEL);
+}
+
+static uint16_t waterfall_color(unsigned level, unsigned range) {
+    unsigned scaled = level >= range ? 255 : level * 255 / range;
+    unsigned red = scaled < 170 ? 0 : (scaled - 170) * 3;
+    unsigned green = scaled < 128 ? scaled * 2 : 255 - (scaled - 128) * 2;
+    unsigned blue = scaled < 85 ? 32 + scaled * 2 : scaled < 170 ? 202 - (scaled - 85) * 2 : 32;
+    if (red > 255) red = 255;
+    if (green > 255) green = 255;
+    return (uint16_t)((red >> 3) << 11 | (green >> 2) << 5 | (blue >> 3));
 }
 
 static void draw_grid(void) {
     fill_rect(PLOT_X, PLOT_Y, PLOT_WIDTH, PLOT_HEIGHT, COLOR_BLACK);
-    for (unsigned y = 0; y < PLOT_HEIGHT; y += 29)
+    fill_rect(PLOT_X - 1, PLOT_Y - 1, PLOT_WIDTH + 2, 1, COLOR_CYAN);
+    fill_rect(PLOT_X - 1, PLOT_Y + PLOT_HEIGHT, PLOT_WIDTH + 2, 1, COLOR_CYAN);
+    for (unsigned y = 0; y < PLOT_HEIGHT; y += 18)
         fill_rect(PLOT_X, PLOT_Y + y, PLOT_WIDTH, 1, COLOR_GRID);
-    for (unsigned x = 0; x < PLOT_WIDTH; x += PLOT_WIDTH / 4)
+    for (unsigned x = 0; x <= PLOT_WIDTH; x += PLOT_WIDTH / 4)
         fill_rect(PLOT_X + x, PLOT_Y, 1, PLOT_HEIGHT, COLOR_GRID);
 }
 
-static void draw_home(unsigned frequency_mhz, unsigned step_mhz, bool hardware_agc, unsigned gain_code) {
-    char text[40];
-    fill_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, COLOR_BLACK);
-    draw_text(12, 8, "ESP-SDR", COLOR_CYAN);
-    snprintf(text, sizeof(text), "%u MHZ", frequency_mhz);
-    draw_text(12, 28, text, COLOR_WHITE);
-    if (hardware_agc)
-        snprintf(text, sizeof(text), "AGC AUTO");
-    else
-        snprintf(text, sizeof(text), "GAIN %u", gain_code);
-    draw_text(12, 48, text, COLOR_WHITE);
-    snprintf(text, sizeof(text), "STEP %u MHZ", step_mhz);
-    draw_text(160, 48, text, COLOR_WHITE);
-    draw_grid();
-    draw_text(12, 222, "- TUNE", COLOR_CYAN);
-    draw_text(132, 222, "SETTINGS", COLOR_WHITE);
-    draw_text(254, 222, "TUNE +", COLOR_CYAN);
+static void draw_frequency_axis(void) {
+    char label[20];
+    for (unsigned tick = 0; tick <= 4; tick++) {
+        int frequency_mhz = (int)current_frequency_mhz - (int)current_rate_mhz / 2 +
+                            (int)(current_rate_mhz * tick / 4);
+        snprintf(label, sizeof(label), "%d MHZ", frequency_mhz);
+        unsigned width = strlen(label) * 6;
+        unsigned center = PLOT_X + PLOT_WIDTH * tick / 4;
+        unsigned x = center > width / 2 ? center - width / 2 : 0;
+        if (x + width > DISPLAY_WIDTH) x = DISPLAY_WIDTH - width;
+        draw_text_background(x, FREQUENCY_AXIS_Y, label, COLOR_MUTED, COLOR_BLACK);
+    }
 }
 
-static void draw_settings(unsigned step_mhz, bool hardware_agc, unsigned gain_code, unsigned gain_max) {
+static void draw_header(unsigned frequency_mhz, unsigned fft_size, unsigned rate_mhz, unsigned dynamic_range_db,
+                        unsigned step_mhz, bool hardware_agc, unsigned gain_code) {
     char text[40];
+    fill_rect(0, 0, DISPLAY_WIDTH, 34, COLOR_BG);
+    draw_text_background(8, 4, "ESP-SDR", COLOR_CYAN, COLOR_BG);
+    snprintf(text, sizeof(text), "CENTER %u MHZ", frequency_mhz);
+    draw_text_background(100, 4, text, COLOR_WHITE, COLOR_BG);
+    snprintf(text, sizeof(text), "FFT %u", fft_size);
+    draw_text_background(266, 4, text, COLOR_CYAN, COLOR_BG);
+
+    if (hardware_agc)
+        snprintf(text, sizeof(text), "AGC");
+    else
+        snprintf(text, sizeof(text), "G%u", gain_code);
+    draw_text_background(8, 21, text, COLOR_WHITE, COLOR_BG);
+    snprintf(text, sizeof(text), "%u MS/S", rate_mhz);
+    draw_text_background(72, 21, text, COLOR_WHITE, COLOR_BG);
+    snprintf(text, sizeof(text), "%u DB", dynamic_range_db);
+    draw_text_background(154, 21, text, COLOR_WHITE, COLOR_BG);
+    snprintf(text, sizeof(text), "STEP %u", step_mhz);
+    draw_text_background(220, 21, text, COLOR_WHITE, COLOR_BG);
+    fill_rect(60, 20, 1, 10, COLOR_GRID);
+    fill_rect(142, 20, 1, 10, COLOR_GRID);
+    fill_rect(208, 20, 1, 10, COLOR_GRID);
+}
+
+static void draw_home(unsigned frequency_mhz, unsigned step_mhz, unsigned fft_size, unsigned rate_mhz,
+                      unsigned dynamic_range_db, bool hardware_agc, unsigned gain_code) {
     fill_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, COLOR_BLACK);
-    draw_text(12, 12, "SETTINGS", COLOR_CYAN);
-    snprintf(text, sizeof(text), "STEP - %u MHZ +", step_mhz);
-    draw_text(12, 54, text, COLOR_WHITE);
-    snprintf(text, sizeof(text), "GAIN %s", hardware_agc ? "AUTO" : "MANUAL");
-    draw_text(12, 96, text, COLOR_WHITE);
-    snprintf(text, sizeof(text), "GAIN - %u / %u +", gain_code, gain_max);
-    draw_text(12, 138, text, hardware_agc ? COLOR_GRID : COLOR_WHITE);
-    draw_text(12, 204, "BACK", COLOR_CYAN);
+    waterfall_row = 0;
+    current_frequency_mhz = frequency_mhz;
+    current_rate_mhz = rate_mhz;
+    draw_header(frequency_mhz, fft_size, rate_mhz, dynamic_range_db, step_mhz, hardware_agc, gain_code);
+    draw_grid();
+    fill_rect(PLOT_X, WATERFALL_Y, PLOT_WIDTH, WATERFALL_HEIGHT, COLOR_BLACK);
+    fill_rect(PLOT_X - 1, WATERFALL_Y - 1, PLOT_WIDTH + 2, 1, COLOR_CYAN);
+    draw_frequency_axis();
+    draw_button(8, 220, 88, 18, "< TUNE", COLOR_CYAN);
+    draw_button(104, 220, 112, 18, "SETTINGS", COLOR_WHITE);
+    draw_button(224, 220, 88, 18, "TUNE >", COLOR_CYAN);
+}
+
+static void draw_settings(unsigned step_mhz, unsigned fft_size, unsigned rate_mhz, bool waterfall,
+                          unsigned dynamic_range_db, bool hardware_agc, unsigned gain_code, unsigned gain_max) {
+    char text[40];
+    fill_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT, COLOR_BG);
+    draw_text_background(12, 10, "ANALYZER SETTINGS", COLOR_CYAN, COLOR_BG);
+    snprintf(text, sizeof(text), "STEP  < %u MHZ >", step_mhz);
+    draw_button(10, 32, 300, 23, text, COLOR_WHITE);
+    snprintf(text, sizeof(text), "FFT   < %u >", fft_size);
+    draw_button(10, 59, 300, 23, text, COLOR_WHITE);
+    snprintf(text, sizeof(text), "RATE  < %u MS/S >", rate_mhz);
+    draw_button(10, 86, 300, 23, text, COLOR_WHITE);
+    snprintf(text, sizeof(text), "WATERFALL  %s", waterfall ? "ON" : "OFF");
+    draw_button(10, 113, 300, 23, text, waterfall ? COLOR_CYAN : COLOR_MUTED);
+    snprintf(text, sizeof(text), "RANGE < %u DB >", dynamic_range_db);
+    draw_button(10, 140, 300, 23, text, COLOR_WHITE);
+    snprintf(text, sizeof(text), "GAIN < %u/%u > %s", gain_code, gain_max, hardware_agc ? "AUTO" : "MAN");
+    draw_button(10, 167, 300, 23, text, hardware_agc ? COLOR_WHITE : COLOR_YELLOW);
+    draw_button(10, 203, 145, 26, "RESET DEFAULTS", COLOR_YELLOW);
+    draw_button(165, 203, 145, 26, "DONE", COLOR_CYAN);
+}
+
+static void draw_reset_confirmation(void) {
+    fill_rect(24, 73, 272, 94, COLOR_BG);
+    fill_rect(24, 73, 272, 1, COLOR_YELLOW);
+    fill_rect(24, 166, 272, 1, COLOR_YELLOW);
+    fill_rect(24, 73, 1, 94, COLOR_YELLOW);
+    fill_rect(295, 73, 1, 94, COLOR_YELLOW);
+    draw_text_background(43, 84, "RESET ANALYZER?", COLOR_YELLOW, COLOR_BG);
+    draw_text_background(43, 101, "RESTORE BASIC SETTINGS", COLOR_WHITE, COLOR_BG);
+    draw_text_background(43, 113, "TOUCH CALIBRATION KEPT", COLOR_MUTED, COLOR_BG);
+    draw_button(36, 133, 116, 24, "RESET", COLOR_YELLOW);
+    draw_button(168, 133, 116, 24, "CANCEL", COLOR_CYAN);
 }
 
 static unsigned touch_value(uint8_t command) {
@@ -371,19 +466,42 @@ cyd_touch_action_t cyd_display_touch(void) {
     }
     touch_down = true;
     if (!settings_open) {
-        if (y >= 190 && x >= 95 && x < 225) {
+        if (y >= 210 && x >= 96 && x < 224) {
             settings_open = true;
             return CYD_TOUCH_OPEN_MENU;
         }
+        if (y < 210) return CYD_TOUCH_NONE;
         if (x < DISPLAY_WIDTH / 2) return CYD_TOUCH_TUNE_DOWN;
         return CYD_TOUCH_TUNE_UP;
     }
-    if (y < 82) return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_STEP_DOWN : CYD_TOUCH_STEP_UP;
-    if (y < 130) return CYD_TOUCH_TOGGLE_AGC;
-    if (y < 188 && x < DISPLAY_WIDTH / 2) return CYD_TOUCH_GAIN_DOWN;
-    if (y < 188) return CYD_TOUCH_GAIN_UP;
-    settings_open = false;
-    return CYD_TOUCH_CLOSE_MENU;
+    if (reset_confirmation) {
+        if (y >= 133 && y < 157) {
+            reset_confirmation = false;
+            return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_RESET_DEFAULTS : CYD_TOUCH_RESET_CANCEL;
+        }
+        return CYD_TOUCH_NONE;
+    }
+    if (y >= 203) {
+        if (x < DISPLAY_WIDTH / 2) {
+            reset_confirmation = true;
+            draw_reset_confirmation();
+            return CYD_TOUCH_NONE;
+        }
+        settings_open = false;
+        return CYD_TOUCH_CLOSE_MENU;
+    }
+    if (y < 32 || y >= 194) return CYD_TOUCH_NONE;
+    if (y < 59) return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_STEP_DOWN : CYD_TOUCH_STEP_UP;
+    if (y < 86) return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_FFT_DOWN : CYD_TOUCH_FFT_UP;
+    if (y < 113) return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_RATE_DOWN : CYD_TOUCH_RATE_UP;
+    if (y < 140) return CYD_TOUCH_WATERFALL_TOGGLE;
+    if (y < 167) return x < DISPLAY_WIDTH / 2 ? CYD_TOUCH_RANGE_DOWN : CYD_TOUCH_RANGE_UP;
+    if (y < 194) {
+        if (x < 80) return CYD_TOUCH_GAIN_DOWN;
+        if (x > 240) return CYD_TOUCH_GAIN_UP;
+        return CYD_TOUCH_TOGGLE_AGC;
+    }
+    return CYD_TOUCH_NONE;
 }
 
 void cyd_display_init(void) {
@@ -513,33 +631,40 @@ void cyd_display_init(void) {
     ESP_ERROR_CHECK(gpio_set_level(CONFIG_ESP_SDR_CYD_TFT_BACKLIGHT_PIN, 1));
 }
 
-void cyd_display_home(unsigned frequency_mhz, unsigned step_mhz, bool hardware_agc, unsigned gain_code) {
+void cyd_display_home(unsigned frequency_mhz, unsigned step_mhz, unsigned fft_size, unsigned rate_mhz,
+                      unsigned dynamic_range_db, bool hardware_agc, unsigned gain_code) {
     settings_open = false;
+    reset_confirmation = false;
     capture_error_shown = false;
-    draw_home(frequency_mhz, step_mhz, hardware_agc, gain_code);
+    draw_home(frequency_mhz, step_mhz, fft_size, rate_mhz, dynamic_range_db, hardware_agc, gain_code);
 }
 
-void cyd_display_settings(unsigned step_mhz, bool hardware_agc, unsigned gain_code, unsigned gain_max) {
+void cyd_display_settings(unsigned step_mhz, unsigned fft_size, unsigned rate_mhz, bool waterfall,
+                          unsigned dynamic_range_db, bool hardware_agc, unsigned gain_code, unsigned gain_max) {
     settings_open = true;
+    reset_confirmation = false;
     capture_error_shown = false;
-    draw_settings(step_mhz, hardware_agc, gain_code, gain_max);
+    draw_settings(step_mhz, fft_size, rate_mhz, waterfall, dynamic_range_db, hardware_agc, gain_code, gain_max);
 }
 
-void cyd_display_draw_spectrum(const uint8_t *bins, unsigned n) {
+void cyd_display_draw_spectrum(const uint8_t *bins, unsigned n, unsigned dynamic_range_db, bool waterfall) {
     if (!bins || !n || settings_open) return;
     if (capture_error_shown) {
-        draw_text(12, 82, "CAPTURE ERROR", COLOR_BLACK);
+        draw_text_background(12, 60, "CAPTURE ERROR", COLOR_BLACK, COLOR_BLACK);
         capture_error_shown = false;
     }
     unsigned peak = 0;
     for (unsigned j = 1; j < n; j++)
         if (bins[j] > bins[peak]) peak = j;
-    unsigned floor = bins[peak] > 48 ? bins[peak] - 48 : 0;
+    unsigned range = dynamic_range_db * 2;
+    unsigned floor = bins[peak] > range ? bins[peak] - range : 0;
     uint8_t trace[PLOT_WIDTH];
+    uint8_t waterfall_trace[PLOT_WIDTH];
     for (unsigned x = 0; x < PLOT_WIDTH; x++) {
         unsigned index = ((uint64_t)x * n / PLOT_WIDTH + n / 2) % n;
         unsigned level = bins[index] > floor ? bins[index] - floor : 0;
-        trace[x] = PLOT_HEIGHT - 1 - (uint64_t)level * (PLOT_HEIGHT - 1) / 48;
+        trace[x] = PLOT_HEIGHT - 1 - (uint64_t)level * (PLOT_HEIGHT - 1) / range;
+        waterfall_trace[x] = level > range ? range : level;
     }
     set_window(PLOT_X, PLOT_Y, PLOT_X + PLOT_WIDTH - 1, PLOT_Y + PLOT_HEIGHT - 1);
     for (unsigned base_y = 0; base_y < PLOT_HEIGHT; base_y += PLOT_ROWS) {
@@ -548,7 +673,7 @@ void cyd_display_draw_spectrum(const uint8_t *bins, unsigned n) {
         for (unsigned dy = 0; dy < rows; dy++) {
             unsigned y = base_y + dy;
             for (unsigned x = 0; x < PLOT_WIDTH; x++) {
-                uint16_t pixel = y >= trace[x] ? COLOR_GREEN : COLOR_BLACK;
+                uint16_t pixel = y == trace[x] ? COLOR_GREEN : y > trace[x] ? 0x0200 : COLOR_BLACK;
                 if (y % 29 == 0 || x % (PLOT_WIDTH / 4) == 0) pixel = COLOR_GRID;
                 unsigned at = (dy * PLOT_WIDTH + x) * 2;
                 plot_transfer[at] = pixel >> 8;
@@ -558,11 +683,22 @@ void cyd_display_draw_spectrum(const uint8_t *bins, unsigned n) {
         data(plot_transfer, rows * PLOT_WIDTH * 2);
     }
     deselect_display();
+    if (waterfall) {
+        set_window(PLOT_X, WATERFALL_Y + waterfall_row, PLOT_X + PLOT_WIDTH - 1, WATERFALL_Y + waterfall_row);
+        for (unsigned x = 0; x < PLOT_WIDTH; x++) {
+            uint16_t color = waterfall_color(waterfall_trace[x], range);
+            row[2 * x] = color >> 8;
+            row[2 * x + 1] = color;
+        }
+        data(row, PLOT_WIDTH * 2);
+        deselect_display();
+        waterfall_row = (waterfall_row + 1) % WATERFALL_HEIGHT;
+    }
 }
 
 void cyd_display_capture_error(void) {
     if (!settings_open && !capture_error_shown) {
-        draw_text(12, 82, "CAPTURE ERROR", COLOR_CYAN);
+        draw_text_background(12, 60, "CAPTURE ERROR", COLOR_CYAN, COLOR_BLACK);
         capture_error_shown = true;
     }
 }

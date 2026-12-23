@@ -31,7 +31,7 @@ with [SoapyESPSDR](https://github.com/ESPARGOS/SoapyESPSDR), or an ESP32-S3 with
 [esp-sdr-bridge](https://github.com/z2labs/esp-sdr-bridge).
 
 For the 2.8-inch ESP32-2432S028R CYD board, build the `esp32-cyd` profile. It
-runs standalone with touchscreen tuning and a local spectrum display; see
+runs standalone with touchscreen tuning, a live spectrum, and waterfall; see
 [CYD setup and roadmap](docs/cyd.md).
 
 ## Supported chips
