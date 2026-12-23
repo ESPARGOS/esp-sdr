@@ -55,3 +55,52 @@ menu "ESP-SDR transport"
         default 44
 
 endmenu
+
+menu "ESP-SDR CYD display"
+
+    config ESP_SDR_CYD_DISPLAY
+        bool "Enable the ESP32-2432S028R display"
+        depends on IDF_TARGET_ESP32
+        default n
+        help
+            Enable the ILI9341 display on a 2.8-inch ESP32-2432S028R (CYD)
+            board. The device runs standalone with a local spectrum display
+            and touchscreen controls; no host serial protocol is started.
+
+    config ESP_SDR_CYD_TFT_MOSI_PIN
+        int "TFT MOSI GPIO"
+        depends on ESP_SDR_CYD_DISPLAY
+        range 0 33
+        default 13
+
+    config ESP_SDR_CYD_TFT_SCLK_PIN
+        int "TFT clock GPIO"
+        depends on ESP_SDR_CYD_DISPLAY
+        range 0 33
+        default 14
+
+    config ESP_SDR_CYD_TFT_CS_PIN
+        int "TFT chip-select GPIO"
+        depends on ESP_SDR_CYD_DISPLAY
+        range 0 33
+        default 15
+
+    config ESP_SDR_CYD_TFT_DC_PIN
+        int "TFT data/command GPIO"
+        depends on ESP_SDR_CYD_DISPLAY
+        range 0 33
+        default 2
+
+    config ESP_SDR_CYD_TFT_RESET_PIN
+        int "TFT reset GPIO (-1 if connected to board reset)"
+        depends on ESP_SDR_CYD_DISPLAY
+        range -1 33
+        default -1
+
+    config ESP_SDR_CYD_TFT_BACKLIGHT_PIN
+        int "TFT backlight GPIO"
+        depends on ESP_SDR_CYD_DISPLAY
+        range 0 33
+        default 21
+
+endmenu

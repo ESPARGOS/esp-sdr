@@ -7,9 +7,11 @@
 #include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#if !defined(CONFIG_ESP_SDR_CYD_DISPLAY) || !CONFIG_ESP_SDR_CYD_DISPLAY
 #include "burst_serial.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
+#endif
 #include "spectrum.h"
 #include "rx_recalibration.h"
 #include "rx_tuning.h"
@@ -28,6 +30,9 @@
 #include "soc/dport_reg.h"
 #include "soc/dport_access.h"
 #include "heap_memory_layout.h"
+#if defined(CONFIG_ESP_SDR_CYD_DISPLAY) && CONFIG_ESP_SDR_CYD_DISPLAY
+#include "cyd_display.h"
+#endif
 
 /* Reserve both SRAM banks, including their instruction aliases. Mode 2 only
  * exposes 32 KiB to MAC; mode 3 exposes the entire 64 KiB capture aperture. */
@@ -69,12 +74,16 @@ extern void rom_pbus_xpd_tx_off(void);
 extern void rom_set_rxclk_en(int);
 
 static void reply(const char *fmt, ...) {
+#if !defined(CONFIG_ESP_SDR_CYD_DISPLAY) || !CONFIG_ESP_SDR_CYD_DISPLAY
     char text[256];
     va_list ap;
     va_start(ap, fmt);
     int length = vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
     if (length > 0) burst_serial_send(text, length < sizeof(text) ? length : sizeof(text) - 1);
+#else
+    (void)fmt;
+#endif
 }
 
 static void tune_rx(unsigned mhz);
@@ -188,12 +197,15 @@ static void tune_rx(unsigned mhz) {
     }
 }
 
+#if !defined(CONFIG_ESP_SDR_CYD_DISPLAY) || !CONFIG_ESP_SDR_CYD_DISPLAY
 #define IQ_BUFFER  samples
 #define IQ_WORDS   MAX_SAMPLES
 #define send_bytes burst_serial_send
 #include "burst_capture.h"
+#endif
 
 /* Rate codes 0, 1 and 6 (80, 40 and 16 MS/s) are dump clocks 1, 2 and 0. */
+#if !defined(CONFIG_ESP_SDR_CYD_DISPLAY) || !CONFIG_ESP_SDR_CYD_DISPLAY
 static bool capture(unsigned n, unsigned rate, unsigned format) {
     unsigned elapsed;
     if (rate != 0 && rate != 1 && rate != 6) {
@@ -254,6 +266,93 @@ static void command(char *line) {
     } else
         reply("ERR command\n");
 }
+#endif
+
+#if defined(CONFIG_ESP_SDR_CYD_DISPLAY) && CONFIG_ESP_SDR_CYD_DISPLAY
+static unsigned tuning_step_mhz = 1;
+static uint8_t display_bins[512];
+#define CYD_SPECTRUM_INTERVAL_US 100000
+
+static void local_ui(void) {
+    static const unsigned steps[] = {1, 5, 10, 25, 50};
+    int64_t next_spectrum = 0;
+    cyd_display_home(frequency_mhz, tuning_step_mhz, hardware_agc, gain_code);
+    while (true) {
+        cyd_touch_action_t action = cyd_display_touch();
+        bool redraw_home = false;
+        bool redraw_settings = false;
+        switch (action) {
+        case CYD_TOUCH_TUNE_DOWN:
+        case CYD_TOUCH_TUNE_UP: {
+            unsigned next = frequency_mhz;
+            if (action == CYD_TOUCH_TUNE_DOWN && next > RX_FREQ_MIN + tuning_step_mhz)
+                next -= tuning_step_mhz;
+            else if (action == CYD_TOUCH_TUNE_UP && next < RX_FREQ_MAX - tuning_step_mhz)
+                next += tuning_step_mhz;
+            else if (action == CYD_TOUCH_TUNE_DOWN)
+                next = RX_FREQ_MIN;
+            else
+                next = RX_FREQ_MAX;
+            if (rx_frequency_valid(next) && next != frequency_mhz) {
+                frequency_mhz = next;
+                rx_ready = false;
+                prepare_rx();
+                next_spectrum = 0;
+            }
+            redraw_home = true;
+            break;
+        }
+        case CYD_TOUCH_OPEN_MENU:
+            redraw_settings = true;
+            break;
+        case CYD_TOUCH_CLOSE_MENU:
+            redraw_home = true;
+            break;
+        case CYD_TOUCH_STEP_DOWN:
+        case CYD_TOUCH_STEP_UP: {
+            unsigned index = 0;
+            while (index < sizeof(steps) / sizeof(steps[0]) && steps[index] != tuning_step_mhz) index++;
+            if (action == CYD_TOUCH_STEP_DOWN && index) index--;
+            if (action == CYD_TOUCH_STEP_UP && index + 1 < sizeof(steps) / sizeof(steps[0])) index++;
+            tuning_step_mhz = steps[index];
+            redraw_settings = true;
+            break;
+        }
+        case CYD_TOUCH_TOGGLE_AGC:
+            hardware_agc = !hardware_agc;
+            apply_gain();
+            redraw_settings = true;
+            break;
+        case CYD_TOUCH_GAIN_DOWN:
+            if (!hardware_agc && gain_code) gain_code--;
+            apply_gain();
+            redraw_settings = true;
+            break;
+        case CYD_TOUCH_GAIN_UP:
+            if (!hardware_agc && gain_code < gain_max) gain_code++;
+            apply_gain();
+            redraw_settings = true;
+            break;
+        default:
+            break;
+        }
+        if (redraw_settings)
+            cyd_display_settings(tuning_step_mhz, hardware_agc, gain_code, gain_max);
+        else if (redraw_home)
+            cyd_display_home(frequency_mhz, tuning_step_mhz, hardware_agc, gain_code);
+
+        int64_t now = esp_timer_get_time();
+        if (now >= next_spectrum) {
+            if (spectrum_snapshot(512, 6, spectrum_acquire, display_bins))
+                cyd_display_draw_spectrum(display_bins, 512);
+            else
+                cyd_display_capture_error();
+            next_spectrum = now + CYD_SPECTRUM_INTERVAL_US;
+        }
+        vTaskDelay(pdMS_TO_TICKS(25));
+    }
+}
+#endif
 
 void app_main(void) {
     esp_log_level_set("*", ESP_LOG_NONE);
@@ -276,6 +375,12 @@ void app_main(void) {
     gain_max = (REG_READ(RX_GAIN) >> 8) & 127;
     REG_CLR_BIT(RX_GAIN, BIT(23)); /* Hardware AGC is the default. */
     fflush(stdout);
+#if defined(CONFIG_ESP_SDR_CYD_DISPLAY) && CONFIG_ESP_SDR_CYD_DISPLAY
+    cyd_display_init();
+    cyd_display_calibrate_if_needed();
+    local_ui();
+#else
     burst_serial_init();
     burst_serial_serve(command);
+#endif
 }
