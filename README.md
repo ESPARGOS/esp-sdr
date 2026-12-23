@@ -30,6 +30,10 @@ For continuous streaming into Gqrx, GNU Radio and friends, use an ESP32-S31
 with [SoapyESPSDR](https://github.com/ESPARGOS/SoapyESPSDR), or an ESP32-S3 with
 [esp-sdr-bridge](https://github.com/z2labs/esp-sdr-bridge).
 
+For the 2.8-inch ESP32-2432S028R CYD board, build the `esp32-cyd` profile. It
+runs standalone with touchscreen tuning, a live spectrum, and waterfall; see
+[CYD setup and roadmap](docs/cyd.md).
+
 ## Supported chips
 
 | Chip | Status | Native USB | UART0 TX / RX | Sample rates (MS/s) | Notes |
@@ -132,6 +136,7 @@ Chip-specific notes: [ESP32-C2](docs/esp32c2.md), [ESP32-H2](docs/esp32h2.md).
 
 - `main/targets/<chip>/`: per-chip receiver, tuning and capture memory guard.
 - `main/families/c5_c6_c61/`: receiver shared by the C5, C6 and C61.
+- `main/common/cyd_display.c`: optional ILI9341 display for the ESP32-2432S028R.
 - `main/targets/esp32s31/streaming/`: the S31 USB/Ethernet streaming application.
 - `main/common/`: serial transport, gain, limits, bandwidth, spectrum and ring capture.
 - `main/diagnostics/`: optional register probes, not part of release builds.

@@ -17,7 +17,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
 #define MAX_FFT      2048u
 #define HEADER_BYTES 28u
 #if CONFIG_IDF_TARGET_ESP32C2
@@ -46,6 +45,45 @@ static int16_t twiddles[MAX_FFT] __attribute__((aligned(16))) SPEC_STORAGE;
 bool spectrum_fft_init(void) {
     if (!ready) ready = dsps_fft2r_init_sc16(twiddles, MAX_FFT) == ESP_OK;
     return ready;
+}
+
+static unsigned rate_hz(unsigned code);
+static int16_t clamp16(int32_t v);
+static void spectrum_noop_poll(void *context) {
+    (void)context;
+}
+
+bool spectrum_snapshot(unsigned n, unsigned rate, spectrum_acquire_fn acquire, uint8_t *bins) {
+    static spectrum_dc_t dc;
+    if (!bins || !acquire || n < 256 || n > MAX_FFT || (n & (n - 1)) || !rate_hz(rate) ||
+        !spectrum_fft_init())
+        return false;
+    if (setup_n != n) {
+        for (unsigned j = 0; j < n; j++) window[j] = (int16_t)lrintf(16383.5f * (1 - cosf(2 * M_PI * j / n)));
+        setup_n = n;
+    }
+    const uint32_t *words;
+    unsigned elapsed;
+    if (!acquire(n, rate, &words, &elapsed) || !words) return false;
+    for (unsigned j = 0; j < n; j++) {
+        int32_t i = ((int32_t)(words[j] << 22) >> 22), q = ((int32_t)(words[j] << 12) >> 22);
+        fft_data[2 * j] = clamp16((i * window[j]) >> 9);
+        fft_data[2 * j + 1] = clamp16((q * window[j]) >> 9);
+    }
+    spectrum_fft_poll(fft_data, n, dsps_fft_w_table_sc16, spectrum_noop_poll, NULL);
+    spectrum_dc_apply(&dc, fft_data, n);
+    for (unsigned j = 0; j < n; j++)
+        powers.maximum[j] = spectrum_complex_power(fft_data[2 * j], fft_data[2 * j + 1]);
+    for (unsigned j = 0, bin = 0; j < n; j++) {
+        bins[bin] = spectrum_power_code(powers.maximum[j]);
+        unsigned bit = n >> 1;
+        while (bin & bit) {
+            bin ^= bit;
+            bit >>= 1;
+        }
+        bin ^= bit;
+    }
+    return true;
 }
 
 static const unsigned rates[] = {

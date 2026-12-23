@@ -19,6 +19,16 @@ endif()
 set(receiver "${target_dir}/receiver.c")
 set(sources "common/burst_serial.c" "common/burst_gpio.c" "common/burst_version.c" "common/spectrum_stats.c" "common/rx_recalibration.c" "common/rx_calibration_state.c")
 set(dependencies esp_driver_gpio esp_hw_support esp_phy esp_wifi nvs_flash esp_timer esp_driver_uart esp-dsp)
+set(private_dependencies)
+if(IDF_TARGET STREQUAL "esp32")
+    list(APPEND private_dependencies esp_driver_spi)
+endif()
+if(CONFIG_ESP_SDR_CYD_DISPLAY)
+    if(NOT IDF_TARGET STREQUAL "esp32")
+        message(FATAL_ERROR "ESP_SDR_CYD_DISPLAY is only supported on the original ESP32")
+    endif()
+    list(APPEND sources "common/cyd_display.c")
+endif()
 option(RING_PROBE "Build bounded experimental ring diagnostics (never package)" OFF)
 if(IDF_TARGET STREQUAL "esp32c61" OR IDF_TARGET STREQUAL "esp32c6")
     list(APPEND sources "common/ring_capture.c")
@@ -68,7 +78,8 @@ endif()
 idf_component_register(SRCS "${receiver}" ${sources}
     LDFRAGMENTS ${fragments}
     PRIV_INCLUDE_DIRS "common" ${target_includes} "diagnostics"
-    REQUIRES ${dependencies})
+    REQUIRES ${dependencies}
+    PRIV_REQUIRES ${private_dependencies})
 
 # Regenerate at build time (not only CMake configure time). The embedded record
 # is also the artifact exporter's source of revision and UTC build time.

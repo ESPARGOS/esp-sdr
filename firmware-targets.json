@@ -10,6 +10,15 @@
       "preview": false
     },
     {
+      "id": "esp32-cyd",
+      "target": "esp32",
+      "label": "ESP32-2432S028R CYD (4 MB, display)",
+      "idf_ref": "25fe69f946311abdaf9ad56591f25fedbc20ac98",
+      "allow_larger_flash": true,
+      "preview": false,
+      "sdkconfig": "sdkconfig.defaults.esp32-cyd"
+    },
+    {
       "id": "esp32c2",
       "target": "esp32c2",
       "label": "ESP32-C2 (26 MHz crystal, 2 MB or larger, UART)",
