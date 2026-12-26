@@ -15,6 +15,7 @@
 #include "rx_tuning.h"
 #include "rx_lo.h"
 #include "rx_bandwidth.h"
+#include "spi_out.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -204,12 +205,45 @@ static bool capture(unsigned n, unsigned rate, unsigned format) {
     return burst_send_capture(n, format, elapsed);
 }
 
+/* CAPSPI <n> <rate>: CAP16's samples over SPI. The reply is CAP16's too, but the payload waits as SPI block 0. CAPSPI? offers
+ * the last capture again, for a host that got it damaged. */
+static struct {
+    unsigned n;
+    uint32_t crc;
+} spi_last;
+
+static void capture_spi_offer(void) {
+    if (!spi_out_offer(samples, 0, spi_last.n * 2, spi_last.crc)) reply("ERR spi\n");
+}
+
+static void capture_spi(unsigned n, unsigned rate) {
+    unsigned elapsed;
+    spi_last.n = 0;
+    if (!spi_out_available()) {
+        reply("ERR spi\n");
+        return;
+    }
+    if (rate != 0 && rate != 1 && rate != 6) {
+        reply("ERR rate\n");
+        return;
+    }
+    if (!acquire_iq(n, 0, rate == 0 ? 1 : rate == 1 ? 2 : 0, &elapsed)) return;
+    pack_iq8(n);
+    spi_last.n = n;
+    spi_last.crc = esp_rom_crc32_le(0, (const uint8_t *)samples, n * 2);
+    memmove((uint8_t *)samples + SPI_OUT_HEADER, samples, n * 2);
+    reply("DATA %u %08" PRIx32 " %u\n", n, spi_last.crc, elapsed);
+    capture_spi_offer();
+    spi_out_wait(500);
+}
+
 #define frequency_valid rx_frequency_valid
 #define BURST_ID        "ESP32SDR"
 #define BURST_MAX_RATE  6
 #include "burst_commands.h"
 
 static void command(char *line) {
+    if (strcmp(line, "CAPSPI?")) spi_last.n = 0; /* any other command may use the capture memory */
     if (burst_version_command(line)) return;
     if (burst_gpio_command(line)) return;
 #ifdef RING_PROBE
@@ -217,11 +251,28 @@ static void command(char *line) {
 #endif
     if (spectrum_command(line, frequency_mhz, spectrum_acquire)) return;
     if (burst_common_command(line)) return;
-    unsigned n;
+    unsigned n, rate;
     char extra;
+    if (sscanf(line, "CAPSPI %u %u %c", &n, &rate, &extra) == 2) {
+        capture_spi(n, rate);
+        return;
+    }
+    if (!strcmp(line, "CAPSPI?")) {
+        if (!spi_last.n) reply("ERR spi_empty\n");
+        else {
+            reply("OK\n");
+            capture_spi_offer();
+            spi_out_wait(500);
+        }
+        return;
+    }
+    if (sscanf(line, "SPITEST %u %u %c", &n, &rate, &extra) == 2 && n && n <= 65536 && rate == 1) {
+        spi_out_test((uint8_t *)samples, n);
+        return;
+    }
     if (!strcmp(line, "CAPS"))
         reply(
-            "CAPS VERSION GPIO SPEC SPECN SPECCAPS SPECSTAT DCT UARTBAUD RXLIMITS SERIALLEASE TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8\n");
+            "CAPS VERSION GPIO SPEC SPECN SPECCAPS SPECSTAT DCT UARTBAUD RXLIMITS SERIALLEASE TUNEEXT RX40 RX16 LPFANA GAIN HWAGC IQ8 CAPSPI\n");
     else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
              (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);

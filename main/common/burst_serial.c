@@ -217,8 +217,16 @@ bool IRAM_ATTR burst_serial_send(const void *data, size_t size) {
         } else {
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
             if (!usb_serial_jtag_ll_txfifo_writable()) continue;
+#if CONFIG_IDF_TARGET_ESP32C5
+            /* The LL call re-checks the FIFO before every byte, and a full packet leaves without a flush: 1.0 instead of
+             * 0.78 MB/s, measured on an ESP32-C5 with USBTEST (docs/recorder.md). */
+            sent = size > 64 ? 64 : size;
+            for (int j = 0; j < sent; j++) USB_SERIAL_JTAG.ep1.val = p[j];
+            if (sent < 64) usb_serial_jtag_ll_txfifo_flush();
+#else
             sent = usb_serial_jtag_ll_write_txfifo(p, size > 64 ? 64 : size);
             usb_serial_jtag_ll_txfifo_flush();
+#endif
 #elif CONFIG_IDF_TARGET_ESP32S2
 
             sent = esp_usb_console_write_direct(p, size > S2_USB_CHUNK ? S2_USB_CHUNK : size);

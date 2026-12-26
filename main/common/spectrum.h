@@ -17,3 +17,10 @@ typedef struct {
     uint8_t *frame;
 } spectrum_workspace_t;
 spectrum_workspace_t spectrum_workspace(void);
+
+/* C5 only. The power sums, lent to the recorder (recorder.c) between spectra: static memory below the RF dump banks. */
+typedef struct {
+    void *p;
+    unsigned size;
+} spectrum_scratch_t;
+spectrum_scratch_t spectrum_scratch(void);
