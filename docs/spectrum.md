@@ -120,6 +120,35 @@ stationary signal exactly at the LO. The viewer's offset-LO setting moves the
 frequency of interest away from this correction; “fill DC bins” only changes
 the display. Raw I/Q captures retain their original behavior.
 
+## Frequency axis
+
+`SPEC` returns power values in natural FFT order. Since the receiver
+provides `(I, −Q)` samples, the frequency axis is reversed.
+
+| Bin | RF frequency |
+| --- | --- |
+| `0` | LO |
+| `1` | LO − Δf |
+| `2` | LO − 2Δf |
+| … | … |
+| `N − 2` | LO + 2Δf |
+| `N − 1` | LO + Δf |
+
+Here, `N` is the FFT size and `Δf = sample_rate / N`.
+
+## Receive bandwidth
+
+The analog receive filter can be considerably narrower than the
+sampling bandwidth. Signals near the edges of the spectrum may
+therefore be attenuated.
+
+Use `BANDWIDTH 0` to select the widest available filter and
+`GAIN MANUAL <index>` to keep the gain setting fixed when scanning
+across multiple frequencies. The receiver's frequency response
+may still vary across the scan.
+
+See [Receive controls](rx-controls.md) for chip-specific bandwidth limits.
+
 ## How each chip computes spectra
 
 **Snapshot chips (ESP32, S2, C2, C3, C5, H2):** capture a burst, stop the
