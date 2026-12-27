@@ -316,6 +316,7 @@ static bool limits_command(const char *s){return false;}
 static bool capture(unsigned n,unsigned d,unsigned f){return true;}
 static bool capture_rate(unsigned n,unsigned d,unsigned f){return true;}
 static void prepare_rx(void){rx_ready=true;}
+#include "burst_phase.h"
 #include "rx_tuning.h"
 static bool frequency_valid(unsigned m){return m>=RX_FREQ_MIN && m<=RX_FREQ_MAX;}
 static void apply_gain(void){}

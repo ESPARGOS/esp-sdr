@@ -68,6 +68,44 @@ followed by exactly `ceil(samples * bits * 2 / 8)` bytes. Check the CRC32
 
 A capture is a single burst; there are gaps between captures.
 
+### Capture start phase
+
+When `CAPS` includes `CAPPHASE`, the start of each `CAP16`/`CAP20` capture
+and each `RXRUN` repeat can be placed on a 1 ms grid of the board's
+microsecond timer (times that are multiples of 1000 µs, from the same crystal
+as the firmware's 1 ms tick):
+
+| Command | Reply | Notes |
+| --- | --- | --- |
+| `CAPPHASE?` | `CAPPHASE OFF`, `CAPPHASE FIXED <µs>` or `CAPPHASE RANDOM` | Current mode. |
+| `CAPPHASE OFF` | `OK` | Default. The capture starts as soon as the command is read. |
+| `CAPPHASE FIXED <µs>` | `OK` | Trigger the capture `<µs>` (0–999) after a grid point. |
+| `CAPPHASE RANDOM` | `OK` | A new uniformly random offset (0–999 µs) for every capture. |
+
+Anything else starting with `CAPPHASE` is answered with `ERR capphase_args`.
+The mode lasts until the board restarts, so send it again after opening a
+port that resets the board.
+
+Commands are read on the firmware's 1 ms tick, so with `OFF` every burst
+starts at the same, unknown phase of the board's clock, and a signal that
+repeats every whole number of milliseconds lands at the same sample in every
+burst. `RANDOM` spreads the start evenly over the millisecond; `FIXED` lets
+the host choose it.
+
+The board uses a 1 µs timer and normally waits up to about 1 ms for the
+requested offset. It disables interrupts for the final few microseconds
+before triggering. If it misses the target, it retries at the same offset
+on a later millisecond, even in `RANDOM` mode. After four missed attempts
+the board replies `ERR capture_timeout` and stops the current capture or
+`RXRUN` sequence. Each new capture gets its own four attempts.
+
+On the C5 the trigger happens inside the vendor `adctrig()`
+routine, so there the offset applies to that call and the routine's own
+latency is added; each aligned capture is also preceded by a short
+throwaway capture that loads `adctrig()` into the cache, and a `FIXED`
+offset in the first ~25 µs after the RTOS tick can start a few
+microseconds late, because the tick interrupt runs first. `SPEC` and the continuous modes are not affected.
+
 The [S3 continuous stream](iq-stream.md) also sends `(I, -Q)` pairs.
 The separate [S31 streaming firmware](s31-streaming.md#iq-packets) sends
 `(I, Q)` pairs.

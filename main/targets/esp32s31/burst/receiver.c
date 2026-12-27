@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "burst_serial.h"
+#include "burst_phase.h"
 #include "burst_gpio.h"
 #include "burst_version.h"
 #include "spectrum.h"
@@ -155,6 +156,8 @@ static void IRAM_ATTR dump_init(void) {
 }
 
 static unsigned IRAM_ATTR acquire(unsigned n, unsigned divider, unsigned *end) {
+retry:
+    if (!burst_phase_prepare()) return 0;
     esp_ipc_isr_stall_other_cpu();
     taskENTER_CRITICAL(&dump_mux);
     REG_WRITE(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG, 0xff000000u);
@@ -162,10 +165,18 @@ static unsigned IRAM_ATTR acquire(unsigned n, unsigned divider, unsigned *end) {
     REG_WRITE(DUMP_MODE, (REG_READ(DUMP_MODE) & ~0x01fe0000u) | (divider << 21) | (3u << 17));
     REG_WRITE(DUMP_CTRL, (reset_ctrl & ~0x803fffffu) | CAPACITY | BIT(17) | BIT(18));
     REG_WRITE(DUMP_CTRL, (reset_ctrl & ~0x803fffffu) | CAPACITY | BIT(17));
+    if (!burst_phase_try_begin()) {
+        REG_WRITE(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG, 0);
+        __asm__ volatile("fence" ::: "memory");
+        taskEXIT_CRITICAL(&dump_mux);
+        esp_ipc_isr_release_other_cpu();
+        goto retry;
+    }
     unsigned start = esp_cpu_get_cycle_count();
     REG_SET_BIT(DUMP_CTRL, BIT(31));
     REG_SET_BIT(DUMP_CTRL, BIT(19));
     REG_CLR_BIT(DUMP_CTRL, BIT(19));
+    burst_phase_end();
     unsigned current = 0;
     while (current < n + SETTLE_SAMPLES && esp_cpu_get_cycle_count() - start < 3000000u) {
         current = REG_READ(DUMP_MODE) & 0x1ffffu;
@@ -323,7 +334,10 @@ static bool capture_rate(unsigned n, unsigned rate, unsigned format) {
         reply("ERR capture_settings\n");
         return false;
     }
-    return capture(n, dividers[rate], format);
+    burst_phase_arm();
+    bool ok = capture(n, dividers[rate], format);
+    burst_phase_disarm();
+    return ok;
 }
 
 static void command(char *line) {
@@ -337,11 +351,14 @@ static void command(char *line) {
     unsigned n, rate, repeats, format;
     uint64_t nonce;
     char extra;
-    if (!strcmp(line, "INFO"))
+    char phase_answer[40];
+    if (burst_phase_command(line, phase_answer, sizeof(phase_answer)))
+        reply(phase_answer);
+    else if (!strcmp(line, "INFO"))
         reply("S31SDR 6 burst 16380\n");
     else if (!strcmp(line, "CAPS"))
         reply(
-            "CAPS VERSION GPIO SPEC SPECN SPECCAPS SPECSTAT DCT UARTBAUD RXLIMITS SERIALLEASE DUALSERIAL TUNEEXT RX40 LPFANA GAIN HWAGC IQ8\n");
+            "CAPS VERSION GPIO SPEC SPECN SPECCAPS SPECSTAT DCT UARTBAUD RXLIMITS SERIALLEASE DUALSERIAL TUNEEXT RX40 LPFANA GAIN HWAGC IQ8 CAPPHASE\n");
     else if (sscanf(line, "BANDWIDTH %u %c", &n, &extra) == 1 &&
              (!n || (n >= RX_BANDWIDTH_MIN && n <= RX_BANDWIDTH_MAX))) {
         rx_filter = rx_bandwidth_dcap(n);
