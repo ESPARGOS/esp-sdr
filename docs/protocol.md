@@ -68,12 +68,26 @@ followed by exactly `ceil(samples * bits * 2 / 8)` bytes. Check the CRC32
 
 A capture is a single burst; there are gaps between captures.
 
+### Captures over SPI (original ESP32)
+
+`CAPSPI <samples> <rate>` takes a `CAP16` capture and sends the same `DATA` line, but the payload waits as one SPI block. A serial bridge
+needs 1.4 s for a full capture at 230400 baud; SPI needs 32 ms at 12.5 MHz (measured with a Raspberry Pi 5). `CAPS` lists `CAPSPI`. `CAPSPI?` offers the last capture again, as long as no
+other command came in between. An unfetched block is dropped after 500 ms.
+
+The chip is the slave on SPI3 in mode 1: GPIO18 clock, GPIO19 data out, GPIO5 select, GPIO4 ready. The pins are taken by the first SPI command.
+The ready line changes level for every block on offer. The host then clocks 32,808 bytes: a 32-byte header, up to 32,768 bytes of payload, filler. The
+header is that of the [ESP32-C5's recorder](recorder.md#spi), with the payload's CRC32 at offset 16. Espressif names 10 MHz as the fastest
+clock; 12.5 MHz worked over wires of a few centimeters, 14.3 MHz did not.
+
+`SPITEST <KiB> 1` sends known data: 32-bit words, word k of a repeating ring of 200 KiB being `k * 2654435761`.
+
 The [S3 continuous stream](iq-stream.md) also sends `(I, -Q)` pairs.
 The separate [S31 streaming firmware](s31-streaming.md#iq-packets) sends
 `(I, Q)` pairs.
 
 ## Streaming modes
 
+- Gap-free recording with a squelch on the C5 (`REC`): [recorder.md](recorder.md)
 - On-chip spectra (`SPEC`, all chips): [spectrum.md](spectrum.md)
 - Continuous decimated I/Q on the S3 (`IQS`): [iq-stream.md](iq-stream.md)
 - Continuous I/Q over Ethernet/USB on the S31 (separate firmware): [s31-streaming.md](s31-streaming.md)

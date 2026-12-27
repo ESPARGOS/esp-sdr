@@ -23,3 +23,23 @@ CONFIG_ESP_SDR_UART_ENABLED=y
 CONFIG_ESP_SDR_UART_BAUD=2000000
 CONFIG_ESP_SDR_UART_TX_PIN=11
 CONFIG_ESP_SDR_UART_RX_PIN=12
+
+# Room for the sample recorder: static sections must end below the RF dump bank. These functions only need IRAM while the
+# flash cache is off, which this firmware never does at runtime.
+CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+# CONFIG_LOG_IN_IRAM is not set
+# CONFIG_LIBC_MISC_IN_IRAM is not set
+# The receiver never associates or runs an AP: drop the Wi-Fi features that only cost static RAM.
+# CONFIG_ESP_WIFI_SOFTAP_SUPPORT is not set
+# CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set
+# CONFIG_ESP_WIFI_ENABLE_WPA3_SAE is not set
+# CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA is not set
+
+# In-package PSRAM (ESP32-C5HR8/HR4, e.g. the XIAO ESP32-C5): the sample recorder (recorder.c) stores I/Q there. Boards
+# without it still boot; only REC is unavailable. Nothing else is allocated from it.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y

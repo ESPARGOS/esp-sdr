@@ -64,6 +64,13 @@ void set_chanfreq(unsigned n,unsigned mode){assert(mode==0);channel=n;pll=n;pll_
 void rom_set_rf_freq_offset(unsigned c,unsigned n,int offset){pll_offset=offset;crystal=c;pll=n;}
 static void vTaskDelay(unsigned n){}
 static bool acquire_iq(unsigned n,unsigned source,unsigned clock,unsigned *us){captures++;clock_code=clock;*us=1;return true;}
+#define SPI_OUT_HEADER 32u
+static bool wired=true;
+static unsigned offers, offered_bytes, spi_kib;
+static bool spi_out_available(void){return wired;}
+static bool spi_out_offer(void *block,uint32_t seq,uint32_t bytes,uint32_t crc){assert(block==samples&&!seq);offers++;offered_bytes=bytes;return wired;}
+static int spi_out_wait(unsigned ms){return 1;}
+static void spi_out_test(uint8_t *block,unsigned kib){spi_kib=kib;}
 '''
         checks=r'''
 static void run(const char *text){char line[128];snprintf(line,sizeof(line),"%s",text);command(line);}
@@ -98,7 +105,15 @@ int main(void){
  run("CAP20 16379 1");assert(captures==2&&sent==(16379*20+7)/8&&clock_code==2);
  run("CAP16 256 6");assert(captures==3&&sent==512&&clock_code==0);
  run("RXRUN 16380 0 2 20");assert(captures==5&&sent==16380*20/8&&!strcmp(response,"END\n"));
- const char *bad[]={"CAP16 16381 0","CAP20 255 0","CAP16 4096 2","CAP16 4096 0 junk","RXRUN 16380 0 1001 20","GAIN MANUAL 73","GAIN MANUAL -1","GAIN SOFTWARE","FREQ 99","FREQ 6001","FREQ -1","FREQ 2413 junk","FREQ 6001","BANDWIDTH 11","BANDWIDTH 68","LPF 128","TX16 256 0","CW START"};
+ for(unsigned j=0;j<16380;j++)samples[j]=(j&255)<<2|(uint32_t)(255-(j&255))<<12;
+ run("CAPSPI 16380 0");assert(captures==6&&offers==1&&offered_bytes==32760&&!strncmp(response,"DATA 16380 ",11));
+ for(unsigned j=0;j<16380;j++){const uint8_t *p=(const uint8_t *)samples+32+2*j;assert(p[0]==(j&255)&&p[1]==255-(j&255));}
+ run("CAPSPI?");assert(offers==2&&!strcmp(response,"OK\n"));
+ run("INFO");run("CAPSPI?");assert(offers==2&&!strcmp(response,"ERR spi_empty\n"));
+ run("CAPSPI 256 3");assert(!strcmp(response,"ERR rate\n"));
+ wired=false;run("CAPSPI 256 0");assert(!strcmp(response,"ERR spi\n"));wired=true;
+ run("SPITEST 64 1");assert(spi_kib==64);captures=5;
+ const char *bad[]={"SPITEST 0 1","SPITEST 64 2","CAPSPI 256","CAPSPI 256 0 junk","CAP16 16381 0","CAP20 255 0","CAP16 4096 2","CAP16 4096 0 junk","RXRUN 16380 0 1001 20","GAIN MANUAL 73","GAIN MANUAL -1","GAIN SOFTWARE","FREQ 99","FREQ 6001","FREQ -1","FREQ 2413 junk","FREQ 6001","BANDWIDTH 11","BANDWIDTH 68","LPF 128","TX16 256 0","CW START"};
  for(unsigned j=0;j<sizeof(bad)/sizeof(bad[0]);j++){run(bad[j]);assert(!strncmp(response,"ERR",3));}
  assert(captures==5);
 }

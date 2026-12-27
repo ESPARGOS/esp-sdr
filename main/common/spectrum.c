@@ -33,7 +33,7 @@ static int16_t window[MAX_FFT] SPEC_STORAGE;
 static union {
     float mean[MAX_FFT];
     uint32_t maximum[MAX_FFT];
-} powers SPEC_STORAGE;
+} powers __attribute__((aligned(32))) SPEC_STORAGE;
 static uint8_t frame[HEADER_BYTES + MAX_FFT + 4] SPEC_STORAGE;
 static unsigned setup_n;
 static bool ready;
@@ -41,6 +41,10 @@ spectrum_workspace_t spectrum_workspace(void) {
     setup_n = 0;
     return (spectrum_workspace_t){fft_data, window, powers.mean, frame};
 }
+
+#if CONFIG_IDF_TARGET_ESP32C5
+spectrum_scratch_t spectrum_scratch(void) { return (spectrum_scratch_t){&powers, sizeof(powers)}; }
+#endif
 
 static int16_t twiddles[MAX_FFT] __attribute__((aligned(16))) SPEC_STORAGE;
 bool spectrum_fft_init(void) {
