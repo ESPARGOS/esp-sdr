@@ -120,6 +120,27 @@ stationary signal exactly at the LO. The viewer's offset-LO setting moves the
 frequency of interest away from this correction; “fill DC bins” only changes
 the display. Raw I/Q captures retain their original behavior.
 
+## Frequency axis
+
+`SPEC` bins are mirrored about the LO: a signal above the LO lands in the
+negative-frequency bins, as in an FFT of the raw `(I, -Q)` pairs of a
+[burst capture](protocol.md#captures) before Q is negated. For bin `k` of `N`,
+take `k` as signed (subtract `N` when `k >= N/2`), then:
+
+`f_RF = f_LO - k * sample_rate / N`
+
+Checked on an ESP32-S3 at 80 MS/s: overlapping spectra from different `FREQ`
+settings only line up with this sign.
+
+## Scanning a wide span
+
+The default receive filter can be much narrower than the sample rate. On an
+ESP32-S3 at 80 MS/s, the noise floor dropped by about 9 dB beyond roughly
+12 MHz either side of the LO, which looks like a busy hump at the center. Send
+`BANDWIDTH 0` for the widest setting before comparing levels across the span,
+and use `GAIN MANUAL` so that levels from different `FREQ` settings are
+comparable. See [rx-controls.md](rx-controls.md).
+
 ## How each chip computes spectra
 
 **Snapshot chips (ESP32, S2, C2, C3, C5, H2):** capture a burst, stop the
