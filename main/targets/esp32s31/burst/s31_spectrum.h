@@ -295,23 +295,65 @@ static bool s31_spectrum_init(void) {
                                                     s31_worker_stack, &s31_worker_tcb, 1);
     return s31_worker_task != NULL;
 }
-static void IRAM_ATTR s31_run(unsigned *status, unsigned *detail, unsigned *units, uint64_t *pairs,
-                              unsigned *stopped) {
-    const s31_config_t cfg = s31.cfg;
-    unsigned start_probe[2] = {S31_RING - 512, 0}, end_probe[2] = {0, 0};
-    s31_mark(0, 0, S31_RING);
-    s31_mark(1, 0, S31_RING);
-    unsigned ctrl = (reset_ctrl & ~0x803fffffu) | S31_RING | BIT(17), expected = 0, bank = 0, seq = 0,
-             phase = 0;
-    unsigned tail = 0, taken = 0;
-    int64_t last_output = esp_timer_get_time(), last_work = last_output, start_time = last_output;
-    unsigned irq = portSET_INTERRUPT_MASK_FROM_ISR();
-    REG_WRITE(DUMP_MODE, (REG_READ(DUMP_MODE) & ~0x01fe0000u) | (s31_dividers[cfg.rate] << 21) | (3u << 17));
+/* Flush the RF writer before the sentinels are written.
+ *
+ * Observed on one board, in some boots only: after the sentinels below were
+ * written, bank 0 again holds the last eight words the previous capture
+ * wrote, at the same positions, just below where that capture ended. When
+ * they lie in unit 0's end search window (a 20 ms capture at 10 MS/s ends
+ * near position 12360), the first boundary search can stop on them, the
+ * second bank then does not start at that position and the capture ends with
+ * status 4 after one unit. This fits a 32-byte write burst that the writer
+ * keeps after a stop and stores again when it next runs; how the writer does
+ * this internally has not been verified.
+ *
+ * A short capture into bank 0 before the sentinels lets anything held from the
+ * previous capture land first. The flush stops just past S31_FLUSH, inside the
+ * range that unit 0 overwrites with new samples. If the write pointer does not
+ * reach S31_FLUSH within 1 ms, no capture is started and SPEC ends with
+ * status 3, detail 3. */
+#define S31_FLUSH 256u
+static bool IRAM_ATTR s31_flush(unsigned ctrl, unsigned rate) {
+    unsigned irq = portSET_INTERRUPT_MASK_FROM_ISR(), ptr = 0;
+    REG_WRITE(DUMP_MODE, (REG_READ(DUMP_MODE) & ~0x01fe0000u) | (s31_dividers[rate] << 21) | (3u << 17));
     REG_WRITE(DUMP_CTRL, ctrl | BIT(18));
     REG_WRITE(DUMP_CTRL, ctrl);
     s31_select(0);
     REG_WRITE(DUMP_CTRL, ctrl | BIT(31));
-    for (unsigned unit = 0;; unit++) {
+    unsigned start = esp_cpu_get_cycle_count();
+    while ((ptr = REG_READ(DUMP_MODE) & S31_MASK) < S31_FLUSH &&
+           esp_cpu_get_cycle_count() - start < CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000u) {}
+    REG_WRITE(DUMP_CTRL, ctrl);
+    REG_WRITE(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG, 0);
+    __asm__ volatile("fence rw,rw" ::: "memory");
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
+    return ptr >= S31_FLUSH;
+}
+static void IRAM_ATTR s31_run(unsigned *status, unsigned *detail, unsigned *units, uint64_t *pairs,
+                              unsigned *stopped) {
+    const s31_config_t cfg = s31.cfg;
+    unsigned start_probe[2] = {S31_RING - 512, 0}, end_probe[2] = {0, 0};
+    unsigned ctrl = (reset_ctrl & ~0x803fffffu) | S31_RING | BIT(17), expected = 0, bank = 0, seq = 0,
+             phase = 0;
+    if (!s31_flush(ctrl, cfg.rate)) {
+        *status = 3;
+        *detail = 3;
+    }
+    s31_mark(0, 0, S31_RING);
+    s31_mark(1, 0, S31_RING);
+    unsigned tail = 0, taken = 0;
+    int64_t last_output = esp_timer_get_time(), last_work = last_output, start_time = last_output;
+    unsigned irq = portSET_INTERRUPT_MASK_FROM_ISR();
+    /* After a failed flush the writer is not started; the common stop path below
+     * still clears the enable and ownership and finishes the worker. */
+    if (!*status) {
+        REG_WRITE(DUMP_MODE, (REG_READ(DUMP_MODE) & ~0x01fe0000u) | (s31_dividers[cfg.rate] << 21) | (3u << 17));
+        REG_WRITE(DUMP_CTRL, ctrl | BIT(18));
+        REG_WRITE(DUMP_CTRL, ctrl);
+        s31_select(0);
+        REG_WRITE(DUMP_CTRL, ctrl | BIT(31));
+    }
+    for (unsigned unit = 0; !*status; unit++) {
         unsigned next = bank ^ 1;
         unsigned ptr, written, unit_start = esp_cpu_get_cycle_count();
         bool stop = false, prepared = false;
