@@ -53,22 +53,9 @@ extern bool rx_gain_verified_apply(bool manual, unsigned index);
 extern bool rx_gain_verified_check(unsigned index);
 static bool gain_applied = true;
 #endif
-#if CONFIG_IDF_TARGET_ESP32C5
+#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C5
 static void gain_write(unsigned manual, unsigned index) {
     force_rx_gain(manual, index, 0);
-}
-/* The force pulse alone now and then leaves the C5 receiver at another, usually higher gain
- * than the forced index, until the next force (seen on rev v1.0 and v1.2, at 2.4 and 5 GHz,
- * with or without a retune). Rewriting the index while the force bit stays high makes the
- * receiver load it. The index is bits 24..31; H2's Bluetooth API triggers its update the
- * same way (index+1, then index). */
-static void gain_reload(unsigned index) {
-    unsigned other = index ? index - 1u : 1u;
-    uint32_t held = REG_READ(BURST_GAIN_REG) & 0x00ffffffu;
-    REG_WRITE(BURST_GAIN_REG, held | (other << 24));
-    esp_rom_delay_us(2);
-    REG_WRITE(BURST_GAIN_REG, held | (index << 24));
-    esp_rom_delay_us(2);
 }
 #endif
 static void gain_apply(void) {
@@ -92,11 +79,20 @@ static void gain_apply(void) {
     /* H2's Bluetooth API triggers an update with index+1 then index, and also
      * configures RX clocks/coexistence. Keep that target-specific sequence. */
     force_rx_gain(manual, gain_code);
+    /* The first manual selection after tuning can latch too little gain.
+     * Repeat the H2 PHY sequence once, including its RX clock setup. */
+    if (manual) {
+        esp_rom_delay_us(2);
+        force_rx_gain(1, gain_code);
+    }
     /* Keep the Bluetooth receiver running even when releasing forced gain. */
     bt_rx_force(1);
-#elif CONFIG_IDF_TARGET_ESP32C5
+#elif CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C5
     rx_gain_force(gain_write, manual, gain_code);
-    if (manual) gain_reload(gain_code);
+    if (manual) rx_gain_reload(BURST_GAIN_REG, gain_code);
+#elif CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
+    force_rx_gain(manual, gain_code, 0);
+    if (manual) rx_gain_reload(BURST_GAIN_REG, gain_code);
 #else
     force_rx_gain(manual, gain_code, 0);
 #endif

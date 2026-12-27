@@ -16,3 +16,15 @@ static inline void rx_gain_force(void (*set_gain)(unsigned, unsigned), bool manu
     set_gain(manual, index);
     if (manual) esp_rom_delay_us(2);
 }
+
+/* The forced index can read back correctly while the analog gain is stale.
+ * Force a change in bits 24..31 with bit 23 held high across both writes.
+ * Index zero needs an upward step to stay inside the calibrated table. */
+static inline void rx_gain_reload(uint32_t reg, unsigned index) {
+    unsigned other = index ? index - 1u : 1u;
+    uint32_t held = (REG_READ(reg) & 0x00ffffffu) | (1u << 23);
+    REG_WRITE(reg, held | (other << 24));
+    esp_rom_delay_us(2);
+    REG_WRITE(reg, held | (index << 24));
+    esp_rom_delay_us(2);
+}

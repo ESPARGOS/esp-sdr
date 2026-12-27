@@ -16,27 +16,40 @@ class BurstGain(unittest.TestCase):
 #include <string.h>
 static unsigned forced, selected, mock_maximum=76;
 static char response[128];
+static unsigned manual_calls;
+#if CONFIG_IDF_TARGET_ESP32C61
+void burst_gain_mirror(int index) {}
+void phy_rfrx_sat_rst(unsigned enabled) {}
+#endif
 void esp_rom_delay_us(uint32_t us) { assert(us == 2); }
-void force_rx_gain(unsigned force, unsigned gain, unsigned unused) { forced=force; selected=gain; }
+void force_rx_gain(unsigned force, unsigned gain, unsigned unused) { forced=force; selected=gain; manual_calls+=force; }
 static void reply(const char *s) { snprintf(response,sizeof(response),"%s",s); }
-#define REG_READ(address) ((forced << 23)|(mock_maximum << 8))
+#define REG_READ(address) ((selected << 24)|(forced << 23)|(mock_maximum << 8))
 static uint32_t written[2];
 static unsigned writes;
-#define REG_WRITE(address, value) (written[writes++ & 1u] = (value))
+#define REG_WRITE(address, value) do { if ((address)==BURST_GAIN_REG) written[writes++ & 1u]=(value); } while (0)
 #include "HEADER"
 int main(void) {
  gain_apply(); assert(forced==0);
  assert(gain_command("GAIN?")); assert(strstr(response,"GAIN HARDWARE -1"));
  assert(gain_command("GAIN MANUAL 23")); assert(forced==1 && selected==23);
-#if CONFIG_IDF_TARGET_ESP32C5
- /* C5: after the force pulse the index is rewritten with the force bit held high,
-  * a neighbouring index first so that the final write is a change. */
+ assert(gain_command("GAIN?")); assert(strstr(response,"GAIN MANUAL 23"));
+#if CONFIG_IDF_TARGET_ESP32H2
+ assert(manual_calls==2);
+#else
+ assert(manual_calls==1);
+#endif
+#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
+ /* The force bit stays high while the index changes twice. */
  assert(writes==2);
  assert(written[0]==((22u<<24)|(1u<<23)|(76u<<8)) && written[1]==((23u<<24)|(1u<<23)|(76u<<8)));
+ writes=0;
+ assert(gain_command("GAIN MANUAL 0")); assert(writes==2);
+ assert(written[0]==((1u<<24)|(1u<<23)|(76u<<8)) && written[1]==((1u<<23)|(76u<<8)));
+ assert(gain_command("GAIN MANUAL 23"));
 #else
  assert(writes==0);
 #endif
- assert(gain_command("GAIN?")); assert(strstr(response,"GAIN MANUAL 23"));
  assert(!gain_command("GAIN AUTO")); assert(forced==1 && selected==23);
  assert(!gain_command("GAIN MANUAL 99")); assert(selected==23);
  assert(gain_command("GAIN MANUAL 76")); assert(selected==76);
@@ -50,9 +63,9 @@ int main(void) {
 '''.replace('HEADER',str(header))
         with tempfile.TemporaryDirectory() as temp:
             source=Path(temp)/'gain.c';source.write_text(code)
-            for c5 in [0,1]:
-                binary=Path(temp)/('gain-'+str(c5))
-                subprocess.run(['cc','-std=c11',f'-DCONFIG_IDF_TARGET_ESP32C5={c5}',str(source),'-o',str(binary)],check=True)
+            for target in ["ESP32S2", "ESP32C2", "ESP32C5", "ESP32C6", "ESP32C61"]:
+                binary=Path(temp)/('gain-'+target)
+                subprocess.run(['cc','-std=c11',f'-DCONFIG_IDF_TARGET_{target}=1',str(source),'-o',str(binary)],check=True)
                 subprocess.run([str(binary)],check=True)
 
             # H2 uses a two-argument PHY API and a calibrated table bound in
