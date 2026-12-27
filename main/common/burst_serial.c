@@ -92,7 +92,14 @@ void burst_serial_init(void) {
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     /* Interrupt-driven RX keeps uploads buffered while the command is parsed.
      * TX uses the FIFO directly so all waits have a bounded deadline. */
-    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 8192, 0, 0, NULL, 0));
+#if CONFIG_IDF_TARGET_ESP32C61
+    /* With two SRAM banks reserved for capture and the trigger in IRAM,
+     * the C61 cannot reliably allocate an 8 KiB RX ring after Wi-Fi starts. */
+    const int rx_bytes = 4096;
+#else
+    const int rx_bytes = 8192;
+#endif
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, rx_bytes, 0, 0, NULL, 0));
     ESP_ERROR_CHECK(uart_flush_input(UART_NUM_0));
 #endif
     burst_gpio_init();
