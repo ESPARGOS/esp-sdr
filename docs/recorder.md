@@ -80,6 +80,8 @@ fell behind the clock).
   something weak beside something strong suffers most.
 - Interrupts are off during a run, and the heap in the lent SRAM block is out of reach. Everything needed lives below `0x40820000`: in the
   scratch memory of `SPEC`, and in IRAM.
+- The Wi-Fi MAC's reception is off during a run: its receive buffers and their descriptors lie in the lent block. Without this, about 1 run in 20
+  ended with a restart of the chip (a broken heap).
 
 ## Measured
 

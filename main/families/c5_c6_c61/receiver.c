@@ -227,11 +227,23 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
 
 #if CONFIG_IDF_TARGET_ESP32C5
 static unsigned rec_frequency(void) { return frequency_mhz; }
+/* The Wi-Fi MAC goes on receiving whatever frames the SDR's tuning lets through, and writes them to buffers in the heap. The recorder
+ * lends the engine a memory block that holds such buffers and their chain of descriptors. The MAC then reads nonsense for the
+ * next buffer's address and writes a frame anywhere: the heap breaks, and the MAC's reception stays broken until a restart. */
+#define MAC_RX_CONTROL 0x600a4080u /* bit 31: receive, as ic_enable_rx() and ic_disable_rx() use it */
+static uint32_t mac_rx_saved;
 static void rec_prepare(unsigned saved[2]) {
     prepare_rx();
     rx_analog_apply(saved);
+    mac_rx_saved = REG_READ(MAC_RX_CONTROL) & BIT(31);
+    REG_CLR_BIT(MAC_RX_CONTROL, BIT(31));
+    vTaskDelay(pdMS_TO_TICKS(10) + 1); /* a frame under way takes 5.5 ms at most; the Wi-Fi task puts it away */
 }
-static const recorder_hooks_t recorder_hooks = {rec_frequency, rec_prepare, rx_analog_restore, spectrum_acquire};
+static void rec_restore(const unsigned saved[2]) {
+    rx_analog_restore(saved);
+    REG_SET_BIT(MAC_RX_CONTROL, mac_rx_saved);
+}
+static const recorder_hooks_t recorder_hooks = {rec_frequency, rec_prepare, rec_restore, spectrum_acquire};
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32C61 || CONFIG_IDF_TARGET_ESP32C6
