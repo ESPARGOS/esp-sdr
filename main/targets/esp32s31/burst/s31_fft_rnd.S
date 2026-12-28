@@ -34,7 +34,6 @@ s31_fft2r_sc16_rnd:
     sw  s10, 12(sp)
     sw s11,20(sp)
 
-    mv  a5, a3
     li  a4, 16
     esp.movx.w.sar  a4
 
@@ -49,27 +48,20 @@ s31_fft2r_sc16_rnd:
 #
     srli t6, a1, 1 // t6 = N2 = N/2
     li   t0, 1     // t0 - ie
-    li   t2, 2     // t2 = 2 : limit for the loop N2 > 2
+    li   t2, 4
+    ble  t6, t2, .Lfour     // N = 8 starts with N2 = 4
 
+// Each pass has ie groups. SIMD loads/stores walk both half-groups;
+// only the remaining half-group stride is needed between groups.
 .fft2r_l1:
-        li t1, 0    // t1 - j
-        li t4, 0    // t4 = ia = 0;
-        mv x26, a2  // x26 - pointer to w
-.fft2r_l2:          // loop for j, a8 - j
-
-            esp.vldbc.32.ip     q5, x26, 4
-            add      t5, t4, t6   // t5 = m = ia + N2
-
-            slli     a4, t5, 2    // a4 - pointer for m
-            slli     a3, t4, 2    // a3 - pointer for ia
-            add      a4, a4, a0   // a4 = &data[m*2]
-            add      a3, a3, a0   // a3 = &data[ia*2]
-            mv       x24, a3
-            mv       x25, a4
-            add      t4, t4, t6 // ia += N2 instead of ia++ for each cycle
-            srli     a7, t6, 2  // a7 = t6>> 2
-            beqz     a7, .fft2r_l3_skeep
-
+        mv t1, t0
+        mv x26, a2
+        mv x24, a0
+        slli t5, t6, 2
+        add x25, x24, t5
+        srli a7, t6, 2
+.fft2r_l2:
+            esp.vldbc.32.ip q5, x26, 4
             esp.lp.setup    0, a7, .fft2r_l3        // main butterfly loop
                 esp.vld.128.ip      q0, x25, 0      // Load data[m  .. m + 3]
                 esp.vld.128.ip      q2, x24, 0      // Load data[ia .. ia + 3]
@@ -82,16 +74,34 @@ s31_fft2r_sc16_rnd:
                 esp.vadd.s16 q4,q4,q7
 .fft2r_l3:      esp.vst.128.ip         q4, x24, 16
 
-.fft2r_l3_skeep:
-            add     t4, t4, t6          // ia += N2
-            add     t1, t1, 1           // j++
-        BNE  t1, t0, .fft2r_l2
+            add x24, x24, t5
+            add x25, x25, t5
+            addi t1, t1, -1
+            bnez t1, .fft2r_l2
 
-        slli    t0, t0, 1   // ie = ie<<1
-        srli    t6, t6, 1   // t6 = N2 = N2>>1
-    bgt    t6, t2, .fft2r_l1// N2 > 2
+        slli t0, t0, 1
+        srli t6, t6, 1
+        bgt t6, t2, .fft2r_l1
 
-    srli    t0, t0, 1       // ie = ie>>1
+    // N2=4: one vector pair per group. Advance both streams by eight
+    // complex samples directly. t0 = N/8 also drives the two final passes.
+.Lfour:
+    mv x26, a2
+    mv x24, a0
+    addi x25, a0, 16
+    esp.lp.setup 0, t0, .Lfour_end
+        esp.vldbc.32.ip q5, x26, 4
+        esp.vld.128.ip q0, x25, 0
+        esp.vld.128.ip q2, x24, 0
+        esp.cmul.s16 q1, q5, q0, 2
+        esp.vmul.s16 q2, q2, q6
+        esp.cmul.s16 q1, q5, q0, 3
+        esp.vsub.s16 q3, q2, q1
+        esp.vadd.s16 q4, q2, q1
+        esp.vst.128.ip q3, x25, 32
+        esp.vadd.s16 q4, q4, q7
+.Lfour_end: esp.vst.128.ip q4, x24, 32
+
     mv      x26, a2         // x26 - pointer to w
     mv      x24, a0
     esp.lp.setup    0, t0, .fft2r_l2_1
