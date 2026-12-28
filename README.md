@@ -159,6 +159,18 @@ Chip-specific notes: [ESP32-C2](docs/esp32c2.md), [ESP32-H2](docs/esp32h2.md).
         <b>14sea</b>
       </a>
     </td>
+    <td align="center">
+      <a href="https://github.com/LakerNetman">
+        <img src="https://github.com/LakerNetman.png?size=160" width="80" height="80" alt="LakerNetman"><br>
+        <b>LakerNetman</b>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/iamzoumao">
+        <img src="https://github.com/iamzoumao.png?size=160" width="80" height="80" alt="Zou Mao"><br>
+        <b>Zou Mao</b>
+      </a>
+    </td>
   </tr>
 </table>
 
