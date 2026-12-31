@@ -28,6 +28,9 @@
 #include "rx_lo.h"
 #include "esp_rom_sys.h"
 #include "ring_capture.h"
+#ifdef ESP_SDR_T_DISPLAY_S3
+#include "tdisplay.h"
+#endif
 
 /* Vendor S3 adctrig uses the 64 KiB aperture at 0x3fcd0000 (MAC_DUMP_USAGE=4).
  * The continuous ring also uses the two banks below it. Keep all three, in
@@ -171,17 +174,12 @@ static int64_t IRAM_ATTR __attribute__((noinline)) dump_trigger(uint32_t lanes, 
     return start;
 }
 
-static bool capture(unsigned n, unsigned divider, unsigned format) {
-    if (divider != 0 && divider != 1 && divider != 6) {
-        reply("ERR rate\n");
-        return false;
-    }
+/* Capture into bank 2. Only serial callers should send responses. */
+static const char *snapshot(unsigned n, unsigned divider, uint32_t *elapsed) {
+    if (divider != 0 && divider != 1 && divider != 6) return "ERR rate\n";
     prepare_rx();
 
-    if (!gain_applied) {
-        reply("ERR gain\n");
-        return false;
-    }
+    if (!gain_applied) return "ERR gain\n";
 
     for (unsigned j = 0; j < n; j++) IQ_BUFFER[j] = 0xa5a0055au;
     rx_filter_apply();
@@ -206,25 +204,73 @@ static bool capture(unsigned n, unsigned divider, unsigned format) {
     int64_t start = dump_trigger(lanes, (owner & ~15u) | 4u, ctrl);
     while (start >= 0 && !(REG_READ(0x60033d5c) & (1u << 18)) && esp_timer_get_time() - start < 20000) {}
     bool done = start >= 0 && (REG_READ(0x60033d5c) & (1u << 18)) != 0;
-    uint32_t elapsed = esp_timer_get_time() - start;
+    *elapsed = esp_timer_get_time() - start;
     REG_WRITE(0x60033d5c, 0);
     REG_WRITE(SRAM_OWNER_REG, owner);
     rx_filter_restore();
 #ifdef SAMPLE_RATE_PROBE
     if (probe_adc < 4) rom_chip_i2c_writeReg(0x66, 0, 4, adc_saved);
 #endif
-    if (!done) {
-        reply("ERR capture_timeout\n");
+    if (!done) return "ERR capture_timeout\n";
+    for (unsigned j = 0; j < n; j++)
+        if (IQ_BUFFER[j] == 0xa5a0055au) return "ERR capture_timeout\n";
+    return NULL;
+}
+
+static bool capture(unsigned n, unsigned divider, unsigned format) {
+    uint32_t elapsed;
+    const char *error = snapshot(n, divider, &elapsed);
+    if (error) {
+        reply(error);
         return false;
-    }
-    for (unsigned j = 0; j < n; j++) {
-        if (IQ_BUFFER[j] == 0xa5a0055au) {
-            reply("ERR capture_timeout\n");
-            return false;
-        }
     }
     return burst_send_capture(n, format, elapsed);
 }
+
+#ifdef ESP_SDR_T_DISPLAY_S3
+/* Preserve the PC client's tuning and gain across idle intervals. */
+static struct {
+    bool saved;
+    unsigned mhz, gain;
+    int offset, filter;
+    burst_gain_mode_t mode;
+} host_rx;
+
+bool tdisplay_capture(unsigned mhz, unsigned span, uint8_t *bins) {
+    _Static_assert(LCD_BLOCKS * LCD_FFT <= IQ_WORDS, "snapshot too large");
+    if (!host_rx.saved) {
+        host_rx.saved = true;
+        host_rx.mhz = frequency_mhz;
+        host_rx.offset = s3_fofs;
+        host_rx.filter = rx_filter;
+        host_rx.mode = gain_mode;
+        host_rx.gain = gain_code;
+        s3_fofs = 0;
+        gain_mode = GAIN_HARDWARE;
+        rx_ready = false;
+    }
+    if (frequency_mhz != mhz) {
+        frequency_mhz = mhz;
+        rx_ready = false;
+    }
+    rx_filter = rx_bandwidth_dcap(span);
+    uint32_t elapsed;
+    unsigned rate = span == 80 ? 0 : span == 40 ? 1 : 6;
+    return !snapshot(LCD_BLOCKS * LCD_FFT, rate, &elapsed) && tdisplay_fft(IQ_BUFFER, bins);
+}
+
+static void restore_host_rx(void) {
+    if (!host_rx.saved) return;
+    frequency_mhz = host_rx.mhz;
+    s3_fofs = host_rx.offset;
+    rx_filter = host_rx.filter;
+    gain_mode = host_rx.mode;
+    gain_code = host_rx.gain;
+    host_rx.saved = false;
+    rx_ready = false;
+    prepare_rx();
+}
+#endif
 
 /* Continuous modes (ring_capture.c). Reports end with one text line:
  * <TAG> status detail units pairs elapsed_us late_max work_max_cycles
@@ -465,6 +511,10 @@ static bool ring_command(const char *line) {
 #include "burst_commands.h"
 
 static void handle_command(char *line) {
+#ifdef ESP_SDR_T_DISPLAY_S3
+    if (tdisplay_command(line)) return;
+    restore_host_rx();
+#endif
     if (burst_version_command(line)) return;
     if (burst_gpio_command(line)) return;
 #ifdef FILTER_REGISTER_PROBE
@@ -548,5 +598,10 @@ void app_main(void) {
     ESP_ERROR_CHECK(usb_serial_jtag_driver_uninstall());
     burst_serial_init();
     ring_capture_init();
+#ifdef ESP_SDR_T_DISPLAY_S3
+    tdisplay_init();
+    burst_serial_serve_with_idle(handle_command, tdisplay_idle);
+#else
     burst_serial_serve(handle_command);
+#endif
 }

@@ -37,6 +37,10 @@ static uint64_t excluded_pins(void) {
     uint64_t mask = PINS(26, 32);
 #elif CONFIG_IDF_TARGET_ESP32S3
     uint64_t mask = PINS(26, 37);
+#ifdef ESP_SDR_T_DISPLAY_S3
+    /* Buttons, battery sense, panel, peripheral power and backlight. */
+    mask |= PIN(0) | PINS(4, 9) | PINS(14, 15) | PINS(38, 42) | PINS(45, 48);
+#endif
 #elif CONFIG_IDF_TARGET_ESP32S31
     uint64_t mask = PINS(26, 32);
 #else

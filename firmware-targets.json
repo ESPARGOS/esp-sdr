@@ -50,6 +50,15 @@
       "preview": false
     },
     {
+      "id": "lilygo-t-display-s3",
+      "target": "esp32s3",
+      "label": "LILYGO T-Display-S3 (1.9-inch ST7789 LCD)",
+      "idf_ref": "25fe69f946311abdaf9ad56591f25fedbc20ac98",
+      "allow_larger_flash": true,
+      "preview": false,
+      "t_display": true
+    },
+    {
       "id": "esp32s31",
       "target": "esp32s31",
       "label": "ESP32-S31 (2 MB or larger)",

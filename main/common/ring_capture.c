@@ -447,6 +447,36 @@ IRAM_ATTR static void spec_accumulate(bool max_hold, unsigned from, unsigned to)
 }
 #endif
 
+#ifdef ESP_SDR_T_DISPLAY_S3
+#include "tdisplay.h"
+
+/* Called synchronously, never during a ring run. Reuse the SPEC workspace,
+ * window, S3 kernels, bit reversal and half-dB encoding. A snapshot always
+ * comes from bank 2, with space for the SIMD unpacker's read-ahead. */
+bool tdisplay_fft(const uint32_t *iq, uint8_t *bins) {
+    _Static_assert(LCD_BLOCKS * LCD_FFT + 4 <= RING_PAIRS, "snapshot exceeds bank");
+    if (!dsp_ready) return false;
+    spec_setup(LCD_FFT);
+    accum = accum_buf[0];
+    memset(accum, 0, LCD_FFT * sizeof(*accum));
+    for (unsigned block = 0; block < LCD_BLOCKS; block++) {
+        spec_unpack(iq, block * LCD_FFT, 0, LCD_FFT);
+        S3_FFT(fft_buf, LCD_FFT);
+        /* Suppress the instantaneous LO without changing the host's DC mode. */
+        dc = (spectrum_dc_t){0};
+        spec_remove_dc();
+        spec_accumulate(true, 0, LCD_FFT);
+    }
+    const uint32_t *power = (const uint32_t *)accum;
+    for (unsigned k = 0; k < LCD_FFT; k++) {
+        union { float f; uint32_t u; } value = {.f = (float)power[bin_of[k]]};
+        int code = (log_e_q4[(value.u >> 23) & 255] + log_m_q4[(value.u >> 16) & 127]) >> 4;
+        bins[k] = code <= 0 ? 0 : code >= 255 ? 255 : (uint8_t)code;
+    }
+    return true;
+}
+#endif
+
 /* ---- run ---------------------------------------------------------------- */
 
 typedef struct {
