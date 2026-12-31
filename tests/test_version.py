@@ -19,6 +19,8 @@ class FirmwareVersion(unittest.TestCase):
         def image(value):
             return b'prefixESP-SDR-VERSION:'+json.dumps(value).encode()+b'\0suffix'
         self.assertEqual(exporter.firmware_version(image(RECORD)), RECORD)
+        display = dict(RECORD, profile='lilygo-t-display-s3')
+        self.assertEqual(exporter.firmware_version(image(display)), display)
         self.assertIsNone(exporter.firmware_version(b'old firmware'))
         for patch in [dict(build_date='2026-10-05'), dict(build_timestamp='2026-02-30T00:00:00Z'),
                       dict(build_timestamp='2026-10-06T22:12:34'), dict(revision='invalid'), dict(profile='../bad')]:

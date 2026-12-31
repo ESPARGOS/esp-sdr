@@ -1,5 +1,10 @@
 # ESP-SDR firmware
 
+**LILYGO T-Display-S3** · This branch adds a standalone 2.4 GHz spectrum and
+scrolling waterfall for the 1.9-inch LCD board. See the
+[board guide and controls](docs/t-display-s3.md). Select the `lilygo-t-display-s3`
+profile to drive the LCD. The generic ESP32-S3 profile leaves it off.
+
 <img src="docs/espargos-logo.png" width="40%" align="right" alt="ESPARGOS logo">
 
 ### Try it yourself: [Project overview](https://espargos.net/espsdr/) · [Browser SDR viewer](https://espargos.net/espsdr/app/) · [Browser firmware installer](https://espargos.net/espsdr/app/flash.html)

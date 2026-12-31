@@ -47,7 +47,8 @@ def main():
     command += ['-C', str(ROOT), '-B', str(build), '-DIDF_TARGET=' + profile['target'],
                 '-DSDKCONFIG=' + str(build / 'sdkconfig'),
                 '-DSDKCONFIG_DEFAULTS=' + str(ROOT / profile.get('sdkconfig', 'sdkconfig.defaults.' + profile['target'])),
-                '-DESP_SDR_STREAMING=' + ('ON' if profile.get('streaming') else 'OFF')]
+                '-DESP_SDR_STREAMING=' + ('ON' if profile.get('streaming') else 'OFF'),
+                '-DESP_SDR_T_DISPLAY_S3=' + ('ON' if profile.get('t_display') else 'OFF')]
     if not profile.get('streaming'):
         command += ['-DRING_PROBE=OFF', '-DSAMPLE_RATE_PROBE=OFF', '-DFILTER_REGISTER_PROBE=OFF',
                     '-DS3_RF_PROBE=OFF', '-DC5_TUNE_PROBE=OFF', '-DS2_RF_PROBE=OFF']

@@ -1,4 +1,5 @@
 idf_build_get_property(streaming ESP_SDR_STREAMING)
+idf_build_get_property(t_display ESP_SDR_T_DISPLAY_S3)
 if(streaming)
     idf_component_register(REQUIRES streaming)
     return()
@@ -43,6 +44,10 @@ if(IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32c3")
     list(APPEND sources "common/rx_gain_verify.c")
 endif()
 if(IDF_TARGET STREQUAL "esp32s3")
+    if(t_display)
+        list(APPEND sources "${target_dir}/tdisplay.c" "${target_dir}/analyser.c")
+        list(APPEND dependencies esp_lcd)
+    endif()
     list(APPEND sources "common/ring_capture.c" "${target_dir}/s3_fft_rnd.S" "${target_dir}/s3_unpack.S" "${target_dir}/s3_core1.S" "${target_dir}/s3_firdot.S")
     # SPEC-mode FFT; pinned submodule, the component manager stays disabled.
     list(APPEND dependencies esp-dsp)
@@ -73,10 +78,15 @@ idf_component_register(SRCS "${receiver}" ${sources}
 # Regenerate at build time (not only CMake configure time). The embedded record
 # is also the artifact exporter's source of revision and UTC build time.
 idf_build_get_property(version_python PYTHON)
+set(version_profile "${IDF_TARGET}")
+if(t_display)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ESP_SDR_T_DISPLAY_S3=1)
+    set(version_profile "lilygo-t-display-s3")
+endif()
 set(version_header "${CMAKE_CURRENT_BINARY_DIR}/generated/build_version.h")
 add_custom_target(esp_sdr_build_version
     COMMAND "${version_python}" "${PROJECT_DIR}/tools/generate_version.py"
-        --root "${PROJECT_DIR}" --profile "${IDF_TARGET}" --output "${version_header}"
+        --root "${PROJECT_DIR}" --profile "${version_profile}" --output "${version_header}"
     BYPRODUCTS "${version_header}"
     VERBATIM)
 add_dependencies(${COMPONENT_LIB} esp_sdr_build_version)

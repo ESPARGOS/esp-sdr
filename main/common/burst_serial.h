@@ -24,3 +24,5 @@ bool burst_serial_stop_requested(void);
  * owns the receiver: the other gets "ERR busy" until the owner sends RELEASE
  * or stays silent for five seconds. RELEASE itself is answered here. */
 void burst_serial_serve(void (*handle)(char *line));
+/* Run a bounded local operation only when neither transport owns the receiver. */
+void burst_serial_serve_with_idle(void (*handle)(char *line), void (*idle)(void));
