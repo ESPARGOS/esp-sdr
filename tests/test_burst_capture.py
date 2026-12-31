@@ -26,6 +26,10 @@ class BurstCapture(unittest.TestCase):
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 static uint32_t buffer[4096];
 #define IQ_BUFFER buffer
 static unsigned sent;
@@ -33,6 +37,10 @@ static bool send_bytes(const void *p, size_t n) { fwrite(p, 1, n, stdout); sent 
 static uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *p, size_t n) { (void)p; (void)n; return crc; }
 #include "burst_capture.h"
 int main(void) {
+#ifdef _WIN32
+    /* Preserve 0x0a in binary I/Q payloads on Windows. */
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
     unsigned n, fmt;
     while (scanf("%u %u", &n, &fmt) == 2) {
         for (unsigned j = 0; j < n; j++) scanf("%u", &buffer[j]);
