@@ -73,10 +73,11 @@ idf_component_register(SRCS "${receiver}" ${sources}
 # Regenerate at build time (not only CMake configure time). The embedded record
 # is also the artifact exporter's source of revision and UTC build time.
 idf_build_get_property(version_python PYTHON)
+idf_build_get_property(version_profile ESP_SDR_PROFILE)
 set(version_header "${CMAKE_CURRENT_BINARY_DIR}/generated/build_version.h")
 add_custom_target(esp_sdr_build_version
     COMMAND "${version_python}" "${PROJECT_DIR}/tools/generate_version.py"
-        --root "${PROJECT_DIR}" --profile "${IDF_TARGET}" --output "${version_header}"
+        --root "${PROJECT_DIR}" --profile "${version_profile}" --output "${version_header}"
     BYPRODUCTS "${version_header}"
     VERBATIM)
 add_dependencies(${COMPONENT_LIB} esp_sdr_build_version)

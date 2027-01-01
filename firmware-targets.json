@@ -10,6 +10,15 @@
       "preview": false
     },
     {
+      "id": "esp32-uart921k",
+      "target": "esp32",
+      "label": "ESP32 with the original CP2102 (921600 baud UART, 2 MB or larger)",
+      "idf_ref": "25fe69f946311abdaf9ad56591f25fedbc20ac98",
+      "allow_larger_flash": true,
+      "preview": false,
+      "sdkconfig": "sdkconfig.defaults.esp32-uart921k"
+    },
+    {
       "id": "esp32c2",
       "target": "esp32c2",
       "label": "ESP32-C2 (26 MHz crystal, 2 MB or larger, UART)",

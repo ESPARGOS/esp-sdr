@@ -18,4 +18,10 @@ endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 idf_build_set_property(ESP_SDR_STREAMING "${ESP_SDR_STREAMING}")
+# The firmware-targets.json profile recorded in the firmware (VERSION?): a
+# variant such as esp32-uart921k shares its target with the default profile.
+if(NOT ESP_SDR_PROFILE)
+    set(ESP_SDR_PROFILE "${IDF_TARGET}")
+endif()
+idf_build_set_property(ESP_SDR_PROFILE "${ESP_SDR_PROFILE}")
 project(esp_sdr)
