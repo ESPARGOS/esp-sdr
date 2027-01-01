@@ -66,6 +66,15 @@ class FirmwareExport(unittest.TestCase):
         self.assertEqual(variant['build_timestamp'], record['build_timestamp'])
         self.assertEqual(variant['build_date'], record['build_date'])
 
+    def test_embedded_variant_profile_matches_its_catalog_id(self):
+        record = dict(revision='a'*40, build_date='2026-10-06',
+                      build_timestamp='2026-10-06T22:12:34Z', profile='esp32s3-uart921k')
+        (self.build / 'app.bin').write_bytes(b'ESP-SDR-VERSION:'+json.dumps(record).encode()+b'\0')
+        path = exporter.export(self.build, self.root / 'output', 'esp32s3-uart921k', 'S3 921600', 'commit', True)
+        variant = json.loads(path.read_text())['variants']['esp32s3-uart921k']
+        self.assertEqual(variant['target'], 'esp32s3')
+        self.assertEqual(variant['git_revision'], record['revision'])
+
     def test_embedded_profile_mismatch_rejected(self):
         record = dict(revision='a'*40, build_date='2026-10-06',
                       build_timestamp='2026-10-06T22:12:34Z', profile='esp32c61')

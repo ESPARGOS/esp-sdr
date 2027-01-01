@@ -100,6 +100,10 @@ A few practical notes:
 
 - **UART adapters** must handle 2 Mbaud reliably. Slow bridges (some CH340
   boards) can use the viewer's *Switch to 1 Mbaud*.
+- **Original CP2102** (not CP2102N; older ESP32 DevKit boards) has neither 2
+  nor 1 Mbaud: asked for 1 Mbaud it runs at about 921600, so neither the
+  `esp32` firmware nor a 1 Mbaud build synchronizes. Flash the
+  `esp32-uart921k` profile instead, which runs UART0 at 921600.
 - **Power**: the radio draws current spikes when it starts. A board powered
   from a USB-UART adapter's 3.3 V pin can brown out and reboot in a loop; use a
   proper supply.
